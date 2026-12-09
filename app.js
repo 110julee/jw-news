@@ -1,4 +1,6 @@
 "use strict";
+// 실시간 자료 주소 (Cloudflare Workers). 비어 있으면 GitHub 자료만 사용
+const LIVE_URL = "";
 const $ = s => document.querySelector(s);
 let DATA = null, curKw = "전체";
 
@@ -51,21 +53,33 @@ function renderKw(){
 }
 
 let busy = false;
+async function getJson(url, ms){
+  const ctl = new AbortController();
+  const tm = setTimeout(() => ctl.abort(), ms);
+  try{
+    const r = await fetch(url, {cache:"no-store", signal: ctl.signal});
+    if(!r.ok) throw new Error("http " + r.status);
+    const j = await r.json();
+    if(!j || !Array.isArray(j.sectors) || !Array.isArray(j.keywords)) throw new Error("bad data");
+    return j;
+  } finally { clearTimeout(tm); }
+}
 async function load(manual){
   if(busy) return;
   busy = true;
   const btn = $("#re");
   btn.disabled = true; btn.textContent = "확인 중…";
   try{
-    const r = await fetch("data/news.json?t=" + Date.now(), {cache:"no-store"});
-    if(!r.ok) throw new Error("http " + r.status);
-    const j = await r.json();
-    if(!j || !Array.isArray(j.sectors) || !Array.isArray(j.keywords)) throw new Error("bad data");
+    let j = null;
+    if(LIVE_URL){
+      try{ j = await getJson(LIVE_URL + "/data", 15000); }catch(e){ j = null; }
+    }
+    if(!j) j = await getJson("data/news.json?t=" + Date.now(), 15000);
     const changed = !DATA || DATA.updated_ts !== j.updated_ts;
     DATA = j;
     renderSec(); renderKw();
     const mins = Math.round((Date.now()/1000 - DATA.updated_ts)/60);
-    $("#upd").textContent = "업데이트 " + DATA.updated.slice(11) + " (" + (mins < 1 ? "방금" : mins + "분 전") + ")";
+    $("#upd").textContent = (DATA.source === "live" ? "실시간 " : "업데이트 ") + DATA.updated.slice(11) + " (" + (mins < 1 ? "방금" : mins + "분 전") + ")";
     if(manual) btn.textContent = changed ? "새 자료 ✓" : "최신 그대로";
   }catch(e){
     $("#upd").textContent = "불러오기 실패 (인터넷 확인)";
