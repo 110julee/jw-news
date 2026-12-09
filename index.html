@@ -23,7 +23,8 @@
   .top { display:flex; align-items:center; justify-content:space-between; }
   h1 { font-size:18px; margin:0; letter-spacing:-.3px; }
   .upd { font-size:12px; opacity:.85; text-align:right; }
-  .upd button { margin-left:6px; background:var(--brown2); color:#fff; border:0; border-radius:6px; padding:4px 8px; font-size:12px; }
+  .upd button { margin-left:6px; background:var(--brown2); color:#fff; border:0; border-radius:6px; padding:8px 12px; font-size:13px; min-height:36px; touch-action:manipulation; cursor:pointer; }
+  .upd button:disabled { opacity:.7; }
   .tabs { display:flex; gap:4px; margin-top:10px; }
   .tab { flex:1; background:transparent; color:#e8d9c4; border:0; padding:10px 0; font-size:15px; font-weight:600; border-bottom:3px solid transparent; }
   .tab.on { color:#fff; border-bottom-color:#e2b07a; }
@@ -70,6 +71,6 @@
   <section id="sec"></section>
   <section id="kw" class="hidden"></section>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

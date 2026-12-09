@@ -50,19 +50,29 @@ function renderKw(){
   document.querySelectorAll(".chip").forEach(b => b.onclick = () => { curKw = b.dataset.k; renderKw(); });
 }
 
-async function load(){
+let busy = false;
+async function load(manual){
+  if(busy) return;
+  busy = true;
+  const btn = $("#re");
+  btn.disabled = true; btn.textContent = "확인 중…";
   try{
     const r = await fetch("data/news.json?t=" + Date.now(), {cache:"no-store"});
     if(!r.ok) throw new Error("http " + r.status);
     const j = await r.json();
     if(!j || !Array.isArray(j.sectors) || !Array.isArray(j.keywords)) throw new Error("bad data");
+    const changed = !DATA || DATA.updated_ts !== j.updated_ts;
     DATA = j;
     renderSec(); renderKw();
-    const old = (Date.now()/1000 - DATA.updated_ts) > 3600 ? " (오래됨)" : "";
-    $("#upd").textContent = "업데이트 " + DATA.updated.slice(5) + old;
+    const mins = Math.round((Date.now()/1000 - DATA.updated_ts)/60);
+    $("#upd").textContent = "업데이트 " + DATA.updated.slice(11) + " (" + (mins < 1 ? "방금" : mins + "분 전") + ")";
+    if(manual) btn.textContent = changed ? "새 자료 ✓" : "최신 그대로";
   }catch(e){
     $("#upd").textContent = "불러오기 실패 (인터넷 확인)";
+    if(manual) btn.textContent = "실패";
   }
+  setTimeout(() => { btn.textContent = "새로고침"; btn.disabled = false; }, manual ? 1500 : 0);
+  busy = false;
 }
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
@@ -70,8 +80,8 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   $("#kw").classList.toggle("hidden", t.dataset.v !== "kw");
   window.scrollTo(0, 0);
 });
-$("#re").onclick = load;
-document.addEventListener("visibilitychange", () => { if(!document.hidden) load(); });
-setInterval(load, 3 * 60 * 1000);
-load();
+$("#re").addEventListener("click", () => load(true));
+document.addEventListener("visibilitychange", () => { if(!document.hidden) load(false); });
+setInterval(() => load(false), 60 * 1000);
+load(false);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
