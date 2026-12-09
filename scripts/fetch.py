@@ -95,6 +95,10 @@ def sector_quote(etf, base_day):
     reg = [(t, p) for t, p in bars if o <= t < c]
     now = time.time()
     out = {"ok": True}
+    # 참고용: 그 전 미국 정규장 마감가 (시간외 거래 제외)
+    prev_reg = [(t, p) for t, p in bars if t < o and 9.5 <= (lambda d: d.hour + d.minute / 60)(datetime.fromtimestamp(t, NY)) < 16]
+    if prev_reg:
+        out["prev_reg_close"] = {"base": round(prev_reg[-1][1], 2), "time": kst_str(prev_reg[-1][0])}
     if reg:
         out["close"] = round(reg[-1][1], 2)
         out["close_time"] = kst_str(reg[-1][0])
