@@ -17,18 +17,19 @@ NY = ZoneInfo("America/New_York")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 SECTORS = [
-    {"name": "반도체", "etf": "SOXX", "theme": "반도체 대형주", "q": "미국 반도체 주가 OR 엔비디아 OR 필라델피아 반도체"},
-    {"name": "빅테크·AI", "etf": "XLK", "theme": "AI·데이터센터", "q": "미국 빅테크 AI 주가 OR 데이터센터 OR 마이크로소프트"},
-    {"name": "보안·소프트웨어", "etf": "CIBR", "theme": "AI 보안·양자보안", "q": "사이버보안 주가 OR 미국 소프트웨어주 OR 팔란티어"},
-    {"name": "양자", "etf": "QTUM", "theme": "양자보안", "q": "양자컴퓨터 주가 OR 아이온큐 OR 양자 관련주"},
-    {"name": "헬스케어·바이오", "etf": "XLV", "theme": "의료AI·바이오", "q": "미국 헬스케어 주가 OR 바이오주 OR 일라이릴리"},
-    {"name": "에너지·전력", "etf": "XLE", "theme": "전선·전력기기", "q": "국제유가 OR 미국 에너지주 OR 전력 인프라 주가"},
-    {"name": "산업·로봇·우주", "etf": "XLI", "theme": "로봇·우주항공", "q": "로봇 관련주 OR 우주항공 주가 OR 미국 산업재"},
-    {"name": "금융", "etf": "XLF", "theme": "금융·코인", "q": "미국 은행주 OR 비트코인 OR 뉴욕증시 금융주"},
-    {"name": "소비·자동차", "etf": "XLY", "theme": "소비·2차전지", "q": "테슬라 주가 OR 미국 소비주 OR 2차전지"},
+    {"name": "반도체", "etf": "SOXX", "theme": "반도체 대형주", "q": '엔비디아 OR 필라델피아반도체 OR "미국 반도체"'},
+    {"name": "빅테크·AI", "etf": "XLK", "theme": "AI·데이터센터", "q": '빅테크 OR 마이크로소프트 OR "AI 데이터센터"'},
+    {"name": "보안·소프트웨어", "etf": "CIBR", "theme": "AI 보안·양자보안", "q": "사이버보안 OR 팔란티어 OR 크라우드스트라이크"},
+    {"name": "양자", "etf": "QTUM", "theme": "양자보안", "q": "양자컴퓨터 OR 아이온큐 OR 양자보안"},
+    {"name": "헬스케어·바이오", "etf": "XLV", "theme": "의료AI·바이오", "q": '일라이릴리 OR "미국 바이오" OR 헬스케어주'},
+    {"name": "에너지·전력", "etf": "XLE", "theme": "전선·전력기기", "q": '국제유가 OR "전력 인프라" OR 전력기기'},
+    {"name": "산업·로봇·우주", "etf": "XLI", "theme": "로봇·우주항공", "q": "휴머노이드 OR 우주항공 OR 스페이스X"},
+    {"name": "금융", "etf": "XLF", "theme": "금융·코인", "q": '비트코인 OR JP모건 OR "미국 은행"'},
+    {"name": "소비·자동차", "etf": "XLY", "theme": "소비·2차전지", "q": "테슬라 OR 아마존 OR 2차전지"},
 ]
 
 KEYWORDS = ["상업용 부동산", "빌딩 매매", "기준금리", "부동산 정책", "부동산 대출", "강서구 부동산", "특징주"]
+KW_QUERY = {"상업용 부동산": '"상업용 부동산"', "빌딩 매매": '"빌딩 매매" OR "빌딩 거래"', "부동산 정책": '"부동산 정책" OR 부동산대책', "부동산 대출": '"부동산 대출" OR 주담대', "강서구 부동산": '"강서구" 부동산 OR 마곡 부동산'}
 
 
 def get(url, tries=3):
@@ -155,7 +156,7 @@ def main():
         return -999 if v is None else v
     sectors.sort(key=rank_key, reverse=True)
 
-    kw = [{"k": k, "news": google_news(k, 10)} for k in KEYWORDS]
+    kw = [{"k": k, "news": google_news(KW_QUERY.get(k, k), 10)} for k in KEYWORDS]
 
     data = {
         "updated": now.strftime("%Y-%m-%d %H:%M"),
