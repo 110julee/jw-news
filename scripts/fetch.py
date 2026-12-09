@@ -80,6 +80,7 @@ def sector_quote(etf, base_day):
         res = js["chart"]["result"][0]
         ts = res.get("timestamp") or []
         closes = res["indicators"]["quote"][0].get("close") or []
+        meta = res.get("meta") or {}
     except Exception as e:  # noqa
         print("yahoo fail", etf, e, file=sys.stderr)
         return {"ok": False}
@@ -99,9 +100,16 @@ def sector_quote(etf, base_day):
     prev_reg = [(t, p) for t, p in bars if t < o and 9.5 <= (lambda d: d.hour + d.minute / 60)(datetime.fromtimestamp(t, NY)) < 16]
     if prev_reg:
         out["prev_reg_close"] = {"base": round(prev_reg[-1][1], 2), "time": kst_str(prev_reg[-1][0])}
-    if reg:
+    rmt, rmp = meta.get("regularMarketTime"), meta.get("regularMarketPrice")
+    if reg and isinstance(rmt, (int, float)) and isinstance(rmp, (int, float)) and o <= rmt <= c + 60:
+        # 공식 정규장 종가 (마지막 1분봉보다 정확: 장 마감 동시호가 반영)
+        out["close"] = round(rmp, 2)
+        out["close_time"] = kst_str(min(rmt, c))
+        out["close_src"] = "official"
+    elif reg:
         out["close"] = round(reg[-1][1], 2)
         out["close_time"] = kst_str(reg[-1][0])
+        out["close_src"] = "last_bar"
         out["live"] = now < c  # 아직 장중
     else:
         out["close"] = None
