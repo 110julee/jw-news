@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
 NY = ZoneInfo("America/New_York")
+MAX_BYTES = 5 * 1024 * 1024  # 응답 최대 5MB
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 SECTORS = [
@@ -34,12 +35,17 @@ KW_QUERY = {"상업용 부동산": '"상업용 부동산"', "빌딩 매매": '"�
 
 
 def get(url, tries=3):
+    if not url.startswith("https://"):
+        raise ValueError("https 주소만 허용")
     last = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-            with urllib.request.urlopen(req, timeout=25) as r:
-                return r.read()
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read(MAX_BYTES + 1)
+                if len(data) > MAX_BYTES:
+                    raise ValueError("응답이 너무 큼")
+                return data
         except Exception as e:  # noqa
             last = e
             time.sleep(2 + i * 3)
@@ -132,6 +138,10 @@ def google_news(query, limit, hours=24, must=None):
         if dt and dt < cutoff:
             continue
         k = title.replace(" ", "")[:40]
+        if not link.startswith("https://") or any(ch in link for ch in ' "<>\''):
+            continue
+        title = title[:200]
+        src = src[:60]
         if must and not any(m in title for m in must):
             continue
         if not title or k in seen:
