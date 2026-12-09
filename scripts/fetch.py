@@ -29,7 +29,8 @@ SECTORS = [
 ]
 
 KEYWORDS = ["상업용 부동산", "빌딩 매매", "기준금리", "부동산 정책", "부동산 대출", "강서구 부동산", "특징주"]
-KW_QUERY = {"상업용 부동산": '"상업용 부동산"', "빌딩 매매": '"빌딩 매매" OR "빌딩 거래"', "부동산 정책": '"부동산 정책" OR 부동산대책', "부동산 대출": '"부동산 대출" OR 주담대', "강서구 부동산": '"강서구" 부동산 OR 마곡 부동산'}
+KW_MUST = {"강서구 부동산": ["강서", "마곡", "화곡", "발산", "가양", "등촌", "방화"], "부동산 정책": ["부동산", "주택", "집값", "토허", "대책", "아파트"], "상업용 부동산": ["상업", "빌딩", "오피스", "상가", "부동산"], "빌딩 매매": ["빌딩", "건물", "오피스", "매매", "거래"]}
+KW_QUERY = {"상업용 부동산": '"상업용 부동산"', "빌딩 매매": '"빌딩 매매" OR "빌딩 거래"', "부동산 정책": '"부동산 정책" OR 부동산대책', "부동산 대출": '"부동산 대출" OR 주담대', "강서구 부동산": "강서구 부동산 OR 마곡 OR 화곡동 OR 등촌동"}
 
 
 def get(url, tries=3):
@@ -107,7 +108,7 @@ def sector_quote(etf, base_day):
     return out
 
 
-def google_news(query, limit, hours=24):
+def google_news(query, limit, hours=24, must=None):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": query + " when:1d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
     try:
@@ -131,6 +132,8 @@ def google_news(query, limit, hours=24):
         if dt and dt < cutoff:
             continue
         k = title.replace(" ", "")[:40]
+        if must and not any(m in title for m in must):
+            continue
         if not title or k in seen:
             continue
         seen.add(k)
@@ -156,7 +159,7 @@ def main():
         return -999 if v is None else v
     sectors.sort(key=rank_key, reverse=True)
 
-    kw = [{"k": k, "news": google_news(KW_QUERY.get(k, k), 10)} for k in KEYWORDS]
+    kw = [{"k": k, "news": google_news(KW_QUERY.get(k, k), 10, must=KW_MUST.get(k))} for k in KEYWORDS]
 
     data = {
         "updated": now.strftime("%Y-%m-%d %H:%M"),
