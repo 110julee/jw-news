@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4a2c17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="정욱봇 뉴스">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<title>정욱봇 뉴스</title>
+<style>
+  :root { --brown:#4a2c17; --brown2:#6b4426; --cream:#f7f0e3; --card:#fffaf1; --line:#e3d5bd; --up:#c0392b; --down:#1f5fbf; --muted:#8a7660; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--cream); color:#2b1d12; font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size:15px; }
+  header { position:sticky; top:0; z-index:5; background:var(--brown); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 14px 0; }
+  .top { display:flex; align-items:center; justify-content:space-between; }
+  h1 { font-size:18px; margin:0; letter-spacing:-.3px; }
+  .upd { font-size:12px; opacity:.85; text-align:right; }
+  .upd button { margin-left:6px; background:var(--brown2); color:#fff; border:0; border-radius:6px; padding:4px 8px; font-size:12px; }
+  .tabs { display:flex; gap:4px; margin-top:10px; }
+  .tab { flex:1; background:transparent; color:#e8d9c4; border:0; padding:10px 0; font-size:15px; font-weight:600; border-bottom:3px solid transparent; }
+  .tab.on { color:#fff; border-bottom-color:#e2b07a; }
+  main { padding:12px 12px calc(env(safe-area-inset-bottom) + 24px); max-width:720px; margin:0 auto; }
+  .note { font-size:12px; color:var(--muted); line-height:1.5; margin:2px 2px 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:10px; overflow:hidden; }
+  .head { padding:12px; display:flex; align-items:center; gap:10px; }
+  .rank { width:24px; height:24px; border-radius:50%; background:var(--brown); color:#fff; font-size:13px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .nm { flex:1; min-width:0; }
+  .nm b { font-size:16px; }
+  .nm .etf { font-size:12px; color:var(--muted); margin-left:4px; }
+  .theme { display:inline-block; margin-top:4px; font-size:12px; background:#efe2cc; color:var(--brown); border-radius:10px; padding:2px 8px; }
+  .chg { text-align:right; font-size:12px; color:var(--muted); line-height:1.5; flex:none; }
+  .chg .v { font-size:16px; font-weight:700; }
+  .up { color:var(--up) !important; } .down { color:var(--down) !important; }
+  .live { font-size:11px; background:#fbe3c0; color:#8a4b00; padding:1px 5px; border-radius:6px; }
+  ul { list-style:none; margin:0; padding:0; border-top:1px solid var(--line); }
+  li a { display:block; padding:10px 12px; color:inherit; text-decoration:none; border-bottom:1px solid #f0e6d4; line-height:1.4; }
+  li:last-child a { border-bottom:0; }
+  li a:active { background:#f3e8d6; }
+  .meta { display:block; font-size:12px; color:var(--muted); margin-top:3px; }
+  .empty { padding:10px 12px; color:var(--muted); font-size:13px; }
+  .kwbar { display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:6px; scrollbar-width:none; }
+  .kwbar::-webkit-scrollbar { display:none; }
+  .chip { flex:none; border:1px solid var(--brown2); background:#fff; color:var(--brown); border-radius:16px; padding:6px 12px; font-size:14px; }
+  .chip.on { background:var(--brown); color:#fff; }
+  .sec-title { font-weight:700; color:var(--brown); padding:12px 12px 8px; }
+  .fold { cursor:pointer; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>정욱봇 뉴스</h1>
+    <div class="upd"><span id="upd">불러오는 중…</span><button id="re">새로고침</button></div>
+  </div>
+  <div class="tabs">
+    <button class="tab on" data-v="sec">미국 섹터별</button>
+    <button class="tab" data-v="kw">키워드 뉴스</button>
+  </div>
+</header>
+<main>
+  <section id="sec"></section>
+  <section id="kw" class="hidden"></section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let DATA = null, curKw = "전체";
+
+function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function ago(ts){
+  if(!ts) return "";
+  const m = Math.max(0, Math.round((Date.now()/1000 - ts)/60));
+  if(m < 60) return m + "분 전";
+  const h = Math.floor(m/60);
+  return h < 24 ? h + "시간 전" : Math.floor(h/24) + "일 전";
+}
+function pct(v){
+  if(v === null || v === undefined) return '<span>못 받음</span>';
+  const cls = v > 0 ? "up" : v < 0 ? "down" : "";
+  return `<span class="${cls}">${v > 0 ? "+" : ""}${v.toFixed(2)}%</span>`;
+}
+function newsList(arr){
+  if(!arr || !arr.length) return '<div class="empty">최근 24시간 뉴스 없음</div>';
+  return "<ul>" + arr.map(n => {
+    const u = /^https?:\/\//.test(n.u) ? n.u : "#";
+    return `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n.t)}<span class="meta">${esc(n.s)} · ${ago(n.ts)}</span></a></li>`;
+  }).join("") + "</ul>";
+}
+
+function renderSec(){
+  const d = DATA, s0 = d.sectors.find(s => s.quote && s.quote.ok && s.quote.p1520) || {};
+  const q0 = s0.quote || {};
+  const t1 = q0.p1520 ? q0.p1520.time : "-", t2 = q0.p2000 ? q0.p2000.time : "-";
+  let h = `<div class="note">한국마감대비 = 전 거래일(${esc(d.base_day)}) 한국시각 기준가 → 미국 정규장 마감가 변동률. 기준 시각: <b>15:20</b>(실제 ${esc(t1)}) / <b>20:00</b>(실제 ${esc(t2)}). 15:20 기준 큰 순서. 참고용이며 투자 권유가 아닙니다.</div>`;
+  d.sectors.forEach((s, i) => {
+    const q = s.quote || {};
+    const c1 = q.ok && q.p1520 ? q.p1520.chg : null, c2 = q.ok && q.p2000 ? q.p2000.chg : null;
+    const live = q.ok && q.live && q.close !== null ? ' <span class="live">장중</span>' : "";
+    h += `<div class="card"><div class="head fold" data-i="${i}">
+      <div class="rank">${i+1}</div>
+      <div class="nm"><b>${esc(s.name)}</b><span class="etf">${esc(s.etf)}</span><br><span class="theme">국내 참고: ${esc(s.theme)}</span></div>
+      <div class="chg">15:20 대비${live}<br><span class="v">${pct(c1)}</span><br>20:00 대비 ${pct(c2)}</div>
+    </div><div class="body" id="b${i}">${newsList(s.news)}</div></div>`;
+  });
+  $("#sec").innerHTML = h;
+}
+
+function renderKw(){
+  const d = DATA, ks = ["전체", ...d.keywords.map(k => k.k)];
+  let h = '<div class="kwbar">' + ks.map(k => `<button class="chip ${k===curKw?"on":""}" data-k="${esc(k)}">${esc(k)}</button>`).join("") + "</div>";
+  const list = curKw === "전체" ? d.keywords : d.keywords.filter(k => k.k === curKw);
+  list.forEach(k => { h += `<div class="card"><div class="sec-title">${esc(k.k)}</div>${newsList(k.news)}</div>`; });
+  $("#kw").innerHTML = h;
+  document.querySelectorAll(".chip").forEach(b => b.onclick = () => { curKw = b.dataset.k; renderKw(); });
+}
+
+async function load(){
+  try{
+    const r = await fetch("data/news.json?t=" + Date.now(), {cache:"no-store"});
+    DATA = await r.json();
+    renderSec(); renderKw();
+    const old = (Date.now()/1000 - DATA.updated_ts) > 3600 ? " (오래됨)" : "";
+    $("#upd").textContent = "업데이트 " + DATA.updated.slice(5) + old;
+  }catch(e){
+    $("#upd").textContent = "불러오기 실패 (인터넷 확인)";
+  }
+}
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  $("#sec").classList.toggle("hidden", t.dataset.v !== "sec");
+  $("#kw").classList.toggle("hidden", t.dataset.v !== "kw");
+  window.scrollTo(0, 0);
+});
+$("#re").onclick = load;
+document.addEventListener("visibilitychange", () => { if(!document.hidden) load(); });
+setInterval(load, 3 * 60 * 1000);
+load();
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
