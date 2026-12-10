@@ -3,6 +3,7 @@
 표준 라이브러리만 사용. API 키 없음."""
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -21,7 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "..", "config.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
 SECTORS = CFG["sectors"]
-KEYWORDS = CFG["keywords"]
+KEYWORDS = CFG.get("tabs") or CFG["keywords"]
+AD_RE = re.compile(CFG["ad_pattern"]) if CFG.get("ad_pattern") else None
 
 
 def get(url, tries=3):
@@ -178,7 +180,14 @@ def main():
         return -999 if v is None else v
     sectors.sort(key=rank_key, reverse=True)
 
-    kw = [{"k": k, "news": google_news(k, CFG.get("keyword_limit", 20), CFG.get("keyword_when", "7d"))} for k in KEYWORDS]
+    kw = []
+    for k in KEYWORDS:
+        terms = CFG.get("keyword_query", {}).get(k) or [k]
+        q = terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
+        news = google_news(q, 60, CFG.get("keyword_when", "7d"))
+        if AD_RE and k in CFG.get("ad_filter_tabs", []):
+            news = [n for n in news if not AD_RE.search(n["t"])]
+        kw.append({"k": k, "news": news[: CFG.get("keyword_limit", 20)]})
 
     data = {
         "updated": now.strftime("%Y-%m-%d %H:%M"),

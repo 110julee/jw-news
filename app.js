@@ -34,6 +34,7 @@ async function getJson(url, ms){
     return await r.json();
   } finally { clearTimeout(tm); }
 }
+const TABS = () => (CFG && (CFG.tabs || CFG.keywords)) || [];
 const okData = j => j && Array.isArray(j.sectors) && Array.isArray(j.keywords);
 
 function main(){ return (LIVE && okData(LIVE)) ? LIVE : GH; }
@@ -46,19 +47,59 @@ function keywordNews(k){
   return null;
 }
 
+// ───── 읽은 기사(회색)·본 기사(NEW) 기억: 이 폰에 저장 (PC와 같은 방식) ─────
+const READ_KEY = "jw_news_read", SEEN_KEY = "jw_news_seen";
+let READ = new Set(JSON.parse(localStorage.getItem(READ_KEY) || "[]"));
+let SEEN = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}");
+const NEWFLAGS = {};   // 탭별: 이번 자료에서 NEW 인 기사 주소
+function markRead(u){
+  if(!u || READ.has(u)) return;
+  READ.add(u);
+  const arr = [...READ].slice(-3000); READ = new Set(arr);
+  localStorage.setItem(READ_KEY, JSON.stringify(arr));
+}
+// 같은 내용 기사 묶기: 제목이 거의 같으면 하나로 (PC와 같은 기준)
+function normTitle(t){ return String(t || "").replace(/\[[^\]]*\]|【[^】]*】|\([^)]*\)/g, " ").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase(); }
+function bigrams(s){ const h = new Set(); for(let i = 0; i < s.length - 1; i++) h.add(s.slice(i, i + 2)); return h; }
+function groupNews(news){
+  const groups = [];
+  for(const n of news){
+    const norm = normTitle(n.t), bg = bigrams(norm);
+    let hit = null;
+    for(const g of groups){
+      if(norm === g.norm){ hit = g; break; }
+      let inter = 0; for(const k of bg) if(g.bg.has(k)) inter++;
+      const uni = bg.size + g.bg.size - inter;
+      if(uni > 0 && inter / uni >= 0.55){ hit = g; break; }
+    }
+    if(hit) hit.more.push(n); else groups.push({ main: n, norm, bg, more: [] });
+  }
+  return groups;
+}
+function newsItem(n, more, isNew){
+  const u = /^https:\/\/[^\s"'<>]+$/.test(n.u || "") ? n.u : "#";
+  const read = READ.has(n.u);
+  const src = more && more.length ? `${n.s} 외 ${more.length}곳` : n.s;
+  const cls = read ? "read" : isNew ? "new" : "";
+  return `<li class="${cls}"><a href="${esc(u)}" data-u="${esc(n.u || "")}" target="_blank" rel="noopener noreferrer"><span class="tt">${isNew && !read ? '<span class="nb">NEW</span>' : ""}${esc(n.t)}<span class="meta">${esc(src)} · ${ago(n.ts)}</span></span></a></li>`;
+}
 function newsList(arr){
   if(!arr || !arr.length) return '<div class="empty">최근 기사 없음</div>';
-  return "<ul>" + arr.map(n => {
-    const u = /^https:\/\/[^\s"'<>]+$/.test(n.u || "") ? n.u : "#";
-    return `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><span class="tt">${esc(n.t)}<span class="meta">${esc(n.s)} · ${ago(n.ts)}</span></span></a></li>`;
-  }).join("") + "</ul>";
+  return "<ul>" + arr.map(n => newsItem(n, null, false)).join("") + "</ul>";
+}
+function hookLinks(){
+  document.querySelectorAll("li a[data-u]").forEach(a => a.addEventListener("click", () => {
+    markRead(a.dataset.u);
+    const li = a.parentElement; li.classList.remove("new"); li.classList.add("read");
+    const nb = a.querySelector(".nb"); if(nb) nb.remove();
+  }));
 }
 
 function renderTabs(){
-  const kws = (CFG && CFG.keywords) || [];
+  const kws = TABS();
   const tabs = [["sec", "미국 섹터별"], ...kws.map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
-  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; renderTabs(); render(); window.scrollTo(0, 0); }));
+  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); }));
 }
 
 function renderSec(d){
@@ -91,15 +132,51 @@ function renderSec(d){
   }));
 }
 
+let FIND = "";
 function renderKw(k){
   const r = keywordNews(k);
-  $("#main").innerHTML = `<div class="box"><div class="cap">${esc(k)} · 최근 7일 최신순</div>${r ? newsList(r.news) : '<div class="empty">곧 자료가 들어와요 (다음 업데이트 때 반영)</div>'}</div>`;
+  if(!r){ $("#main").innerHTML = `<div class="box"><div class="cap">${esc(k)}</div><div class="empty">곧 자료가 들어와요</div></div>`; return; }
+  let news = r.news || [];
+  if(CFG && CFG.ad_pattern && (CFG.ad_filter_tabs || []).includes(k)){
+    try{ const re = new RegExp(CFG.ad_pattern); news = news.filter(n => !re.test(n.t)); }catch(e){}
+  }
+  const groups = groupNews(news);
+  // NEW: 이 탭을 지난번에 봤을 때 없던 기사 (처음 여는 탭은 NEW 없음)
+  const sig = groups.map(g => g.main.u).join("|");
+  if(!NEWFLAGS[k] || NEWFLAGS[k].sig !== sig){
+    const seen = SEEN[k] ? new Set(SEEN[k]) : null;
+    const flags = new Set();
+    if(seen) for(const g of groups) if(![g.main, ...g.more].some(n => seen.has(n.u))) flags.add(g.main.u);
+    NEWFLAGS[k] = { sig, flags };
+    const all = new Set(SEEN[k] || []); news.forEach(n => all.add(n.u));
+    SEEN[k] = [...all].slice(-500); localStorage.setItem(SEEN_KEY, JSON.stringify(SEEN));
+  }
+  $("#main").innerHTML = `<div class="find"><input id="find" type="search" placeholder="목록에서 찾기" value="${esc(FIND)}" enterkeyhint="search"></div><div id="kwlist"></div>
+    <div class="note">새 기사는 NEW · 읽은 기사는 회색 · 같은 기사는 "외 N곳"으로 묶음</div>`;
+  const draw = () => {
+    const flags = NEWFLAGS[k].flags;
+    const f = FIND.trim().toLowerCase();
+    const shown = f ? groups.filter(g => (g.main.t + " " + g.main.s + " " + g.more.map(n => n.t).join(" ")).toLowerCase().includes(f)) : groups;
+    const newN = groups.filter(g => flags.has(g.main.u) && !READ.has(g.main.u)).length;
+    const dup = news.length - groups.length;
+    const cap = `${esc(k)} · ${groups.length}건${dup ? ` (같은 기사 ${dup}건 묶음)` : ""}${newN ? ` · <b class="nn">NEW ${newN}건</b>` : ""}`;
+    $("#kwlist").innerHTML = `<div class="box"><div class="cap">${f ? `'${esc(FIND.trim())}' 들어간 기사 ${shown.length}건 · ` : ""}${cap}</div>
+      ${shown.length ? "<ul>" + shown.map(g => newsItem(g.main, g.more, flags.has(g.main.u))).join("") + "</ul>" : '<div class="empty">' + (f ? "찾는 글자가 들어간 기사가 없어요" : "최근 기사 없음") + "</div>"}</div>`;
+    hookLinks();
+  };
+  $("#find").addEventListener("input", e => { FIND = e.target.value; draw(); });
+  $("#find").addEventListener("blur", () => { if(renderLater) setTimeout(render, 0); });
+  draw();
 }
 
+let renderLater = false;
 function render(){
+  // 찾기 칸에 글자를 치는 중이면 자동 새로고침으로 화면을 바꾸지 않음
+  if(document.activeElement && document.activeElement.id === "find"){ renderLater = true; return; }
+  renderLater = false;
   const d = main();
   if(!okData(d)) { $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
-  if(VIEW === "sec") renderSec(d); else renderKw(VIEW.slice(3));
+  if(VIEW === "sec"){ renderSec(d); hookLinks(); } else renderKw(VIEW.slice(3));
 }
 
 function status(){
@@ -119,7 +196,15 @@ async function loadLive(manual){
   const oldSec = etf => prev && okData(prev) ? prev.sectors.find(x => x.etf === etf) : null;
   const oldKw = k => prev && okData(prev) ? prev.keywords.find(x => x.k === k) : null;
   const secNewsP = Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/news?q=" + enc(s.q) + f + t, 20000)));
-  const kwP = Promise.allSettled(CFG.keywords.map(k => getJson(LIVE_URL + "/news?q=" + enc(k) + f + t, 20000)));
+  const tabs = TABS();
+  const kwP = Promise.allSettled(tabs.map(async k => {
+    const terms = (CFG.keyword_query && CFG.keyword_query[k]) || [k];
+    const rs = await Promise.allSettled(terms.map(q => getJson(LIVE_URL + "/news?q=" + enc(q) + f + t, 20000)));
+    const seen = new Set(), news = [];
+    for(const r of rs) if(r.status === "fulfilled" && r.value && Array.isArray(r.value.news)) for(const n of r.value.news) if(!seen.has(n.u)){ seen.add(n.u); news.push(n); }
+    news.sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    return { news: news.slice(0, terms.length > 1 ? 60 : (CFG.keyword_limit || 20)) };
+  }));
   const qs = await Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/quote?etf=" + enc(s.etf) + f + t, 20000)));
   let okQuotes = 0, baseDay = "";
   const sectors = CFG.sectors.map((s, i) => {
@@ -130,7 +215,7 @@ async function loadLive(manual){
   if(!okQuotes) return null;
   const now = new Date(Date.now() + 9 * 3600 * 1000);
   const p2 = x => String(x).padStart(2, "0");
-  const d = { source: "live", sectors, keywords: CFG.keywords.map(k => ({ k, news: (oldKw(k) || {}).news || [] })), base_day: baseDay,
+  const d = { source: "live", sectors, keywords: tabs.map(k => ({ k, news: (oldKw(k) || {}).news || [] })), base_day: baseDay,
     updated: `${now.getUTCFullYear()}-${p2(now.getUTCMonth()+1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}`,
     updated_ts: Math.floor(Date.now() / 1000) };
   // 기사는 뒤에서 채움
@@ -153,7 +238,7 @@ async function load(manual){
   if(c.status === "fulfilled" && c.value && Array.isArray(c.value.keywords) && Array.isArray(c.value.sectors)) CFG = c.value;
   if(g.status === "fulfilled" && okData(g.value)) GH = g.value;
   if(CFG){ const l = await loadLive(manual); if(l) LIVE = l; }
-  if(VIEW !== "sec" && CFG && !CFG.keywords.includes(VIEW.slice(3))) VIEW = "sec";
+  if(VIEW !== "sec" && CFG && !TABS().includes(VIEW.slice(3))) VIEW = "sec";
   renderTabs(); render(); status();
   if(manual){
     const d = main();
