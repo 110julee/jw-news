@@ -17,21 +17,11 @@ NY = ZoneInfo("America/New_York")
 MAX_BYTES = 5 * 1024 * 1024  # 응답 최대 5MB
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-SECTORS = [
-    {"name": "반도체", "etf": "SOXX", "theme": "반도체 대형주", "q": '엔비디아 OR 필라델피아반도체 OR "미국 반도체"'},
-    {"name": "빅테크·AI", "etf": "XLK", "theme": "AI·데이터센터", "q": '빅테크 OR 마이크로소프트 OR "AI 데이터센터"'},
-    {"name": "보안·소프트웨어", "etf": "CIBR", "theme": "AI 보안·양자보안", "q": "사이버보안 OR 팔란티어 OR 크라우드스트라이크"},
-    {"name": "양자", "etf": "QTUM", "theme": "양자보안", "q": "양자컴퓨터 OR 아이온큐 OR 양자보안"},
-    {"name": "헬스케어·바이오", "etf": "XLV", "theme": "의료AI·바이오", "q": '일라이릴리 OR "미국 바이오" OR 헬스케어주'},
-    {"name": "에너지·전력", "etf": "XLE", "theme": "전선·전력기기", "q": '국제유가 OR "전력 인프라" OR 전력기기'},
-    {"name": "산업·로봇·우주", "etf": "XLI", "theme": "로봇·우주항공", "q": "휴머노이드 OR 우주항공 OR 스페이스X"},
-    {"name": "금융", "etf": "XLF", "theme": "금융·코인", "q": '비트코인 OR JP모건 OR "미국 은행"'},
-    {"name": "소비·자동차", "etf": "XLY", "theme": "소비·2차전지", "q": "테슬라 OR 아마존 OR 2차전지"},
-]
-
-KEYWORDS = ["상업용 부동산", "빌딩 매매", "기준금리", "부동산 정책", "부동산 대출", "강서구 부동산", "특징주"]
-KW_MUST = {"강서구 부동산": ["강서", "마곡", "화곡", "발산", "가양", "등촌", "방화"], "부동산 정책": ["부동산", "주택", "집값", "토허", "대책", "아파트"], "상업용 부동산": ["상업", "빌딩", "오피스", "상가", "부동산"], "빌딩 매매": ["빌딩", "건물", "오피스", "매매", "거래"]}
-KW_QUERY = {"상업용 부동산": '"상업용 부동산"', "빌딩 매매": '"빌딩 매매" OR "빌딩 거래"', "부동산 정책": '"부동산 정책" OR 부동산대책', "부동산 대출": '"부동산 대출" OR 주담대', "강서구 부동산": "강서구 부동산 OR 마곡 OR 화곡동 OR 등촌동"}
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "..", "config.json"), encoding="utf-8") as _f:
+    CFG = json.load(_f)
+SECTORS = CFG["sectors"]
+KEYWORDS = CFG["keywords"]
 
 
 def get(url, tries=3):
@@ -126,14 +116,15 @@ def sector_quote(etf, base_day):
     return out
 
 
-def google_news(query, limit, hours=24, must=None):
+def google_news(query, limit, when="1d", must=None):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-        {"q": query + " when:1d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+        {"q": query + " when:" + when, "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
     try:
         root = ET.fromstring(get(url))
     except Exception as e:  # noqa
         print("news fail", query, e, file=sys.stderr)
         return []
+    hours = int(when[:-1]) * (24 if when.endswith("d") else 1)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     items, seen = [], set()
     for it in root.iter("item"):
@@ -171,7 +162,7 @@ def main():
     sectors = []
     for s in SECTORS:
         q = sector_quote(s["etf"], base_day)
-        news = google_news(s["q"], 6)
+        news = google_news(s["q"], CFG.get("sector_news_limit", 6), "1d")
         sectors.append({"name": s["name"], "etf": s["etf"], "theme": s["theme"], "quote": q, "news": news})
         time.sleep(0.5)
 
@@ -181,7 +172,7 @@ def main():
         return -999 if v is None else v
     sectors.sort(key=rank_key, reverse=True)
 
-    kw = [{"k": k, "news": google_news(KW_QUERY.get(k, k), 10, must=KW_MUST.get(k))} for k in KEYWORDS]
+    kw = [{"k": k, "news": google_news(k, CFG.get("keyword_limit", 20), CFG.get("keyword_when", "7d"))} for k in KEYWORDS]
 
     data = {
         "updated": now.strftime("%Y-%m-%d %H:%M"),

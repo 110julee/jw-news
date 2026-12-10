@@ -4,73 +4,71 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#4a2c17">
+<meta name="color-scheme" content="light only">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="정욱봇 뉴스">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://wispy-bar-1780.wjddnr2298.workers.dev; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon-192.png">
 <title>정욱봇 뉴스</title>
 <style>
-  :root { --brown:#4a2c17; --brown2:#6b4426; --cream:#f7f0e3; --card:#fffaf1; --line:#e3d5bd; --up:#c0392b; --down:#1f5fbf; --muted:#8a7660; }
+  /* PC 정욱봇 뉴스 화면 색상 */
+  :root { --side:#4a2c17; --brown:#6B4423; --cream:#F3EADB; --card:#fffaf2; --line:#e2d6c2;
+          --up:#C83C3C; --down:#2F5FB3; --none:#8A8178;
+          --top-up:#8E0000; --top-up-bg:#FBE3E3; --top-down:#0B2E7A; --top-down-bg:#E1E9F8; --muted:#8a7a66; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   body { margin:0; background:var(--cream); color:#2b1d12; font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size:15px; }
-  header { position:sticky; top:0; z-index:5; background:var(--brown); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 14px 0; }
-  .top { display:flex; align-items:center; justify-content:space-between; }
-  h1 { font-size:18px; margin:0; letter-spacing:-.3px; }
-  .upd { font-size:12px; opacity:.85; text-align:right; }
-  .upd button { margin-left:6px; background:var(--brown2); color:#fff; border:0; border-radius:6px; padding:8px 12px; font-size:13px; min-height:36px; touch-action:manipulation; cursor:pointer; }
-  .upd button:disabled { opacity:.7; }
-  .tabs { display:flex; gap:4px; margin-top:10px; }
-  .tab { flex:1; background:transparent; color:#e8d9c4; border:0; padding:10px 0; font-size:15px; font-weight:600; border-bottom:3px solid transparent; }
-  .tab.on { color:#fff; border-bottom-color:#e2b07a; }
-  main { padding:12px 12px calc(env(safe-area-inset-bottom) + 24px); max-width:720px; margin:0 auto; }
-  .note { font-size:12px; color:var(--muted); line-height:1.5; margin:2px 2px 10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:10px; overflow:hidden; }
-  .head { padding:12px; display:flex; align-items:center; gap:10px; }
-  .rank { width:24px; height:24px; border-radius:50%; background:var(--brown); color:#fff; font-size:13px; display:flex; align-items:center; justify-content:center; flex:none; }
-  .nm { flex:1; min-width:0; }
-  .nm b { font-size:16px; }
-  .nm .etf { font-size:12px; color:var(--muted); margin-left:4px; }
-  .theme { display:inline-block; margin-top:4px; font-size:12px; background:#efe2cc; color:var(--brown); border-radius:10px; padding:2px 8px; }
-  .chg { text-align:right; font-size:12px; color:var(--muted); line-height:1.5; flex:none; }
-  .chg .v { font-size:16px; font-weight:700; }
-  .up { color:var(--up) !important; } .down { color:var(--down) !important; }
-  .live { font-size:11px; background:#fbe3c0; color:#8a4b00; padding:1px 5px; border-radius:6px; }
-  ul { list-style:none; margin:0; padding:0; border-top:1px solid var(--line); }
-  li a { display:block; padding:10px 12px; color:inherit; text-decoration:none; border-bottom:1px solid #f0e6d4; line-height:1.4; }
+  header { position:sticky; top:0; z-index:5; background:var(--side); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 12px 10px; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  h1 { font-size:18px; margin:0; letter-spacing:-.3px; white-space:nowrap; }
+  .upd { font-size:12px; opacity:.9; text-align:right; display:flex; align-items:center; gap:6px; }
+  #re { background:var(--brown); color:#fff; border:1px solid #8a6040; border-radius:6px; padding:8px 12px; font-size:13px; min-height:36px; touch-action:manipulation; cursor:pointer; white-space:nowrap; }
+  #re:disabled { opacity:.7; }
+  .tabs { display:flex; gap:6px; overflow-x:auto; margin-top:10px; scrollbar-width:none; }
+  .tabs::-webkit-scrollbar { display:none; }
+  .tab { flex:none; background:#fff; color:var(--brown); border:1px solid #d9c9b0; border-radius:4px; padding:8px 12px; font-size:14px; }
+  .tab.on { background:var(--brown); color:#fff; border-color:var(--brown); font-weight:700; }
+  main { padding:10px 10px calc(env(safe-area-inset-bottom) + 24px); max-width:760px; margin:0 auto; }
+  .bar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:2px 2px 8px; }
+  .base { font-size:12px; color:var(--muted); line-height:1.4; }
+  #sort { flex:none; background:#fff; color:var(--brown); border:1px solid var(--brown); border-radius:4px; padding:7px 10px; font-size:13px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:6px; overflow:hidden; margin-bottom:10px; }
+  .cap { font-size:12px; color:var(--brown); padding:8px 10px; border-bottom:1px solid var(--line); background:#f8f1e4; }
+  .rank { display:block; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid #efe5d4; padding:9px 10px; font:inherit; color:inherit; }
+  .rank:last-child { border-bottom:0; }
+  .rank .l1 { display:flex; justify-content:space-between; gap:6px; font-weight:600; }
+  .rank .l2 { font-size:12.5px; margin-top:2px; }
+  .rank .etf { font-weight:400; font-size:12px; }
+  .up { color:var(--up); } .down { color:var(--down); } .none { color:var(--none); }
+  .rank.top { font-size:16.5px; font-weight:800; }
+  .rank.top.up { color:var(--top-up); background:var(--top-up-bg); }
+  .rank.top.down { color:var(--top-down); background:var(--top-down-bg); }
+  .sec-h { font-size:12.5px; padding:8px 10px; border-bottom:1px solid var(--line); background:#f8f1e4; line-height:1.45; }
+  .sec-h b { font-size:14px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li a { display:flex; gap:8px; padding:10px; color:inherit; text-decoration:none; border-bottom:1px solid #f0e6d4; line-height:1.4; }
   li:last-child a { border-bottom:0; }
   li a:active { background:#f3e8d6; }
+  .tt { flex:1; min-width:0; }
   .meta { display:block; font-size:12px; color:var(--muted); margin-top:3px; }
-  .empty { padding:10px 12px; color:var(--muted); font-size:13px; }
-  .kwbar { display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:6px; scrollbar-width:none; }
-  .kwbar::-webkit-scrollbar { display:none; }
-  .chip { flex:none; border:1px solid var(--brown2); background:#fff; color:var(--brown); border-radius:16px; padding:6px 12px; font-size:14px; }
-  .chip.on { background:var(--brown); color:#fff; }
-  .sec-title { font-weight:700; color:var(--brown); padding:12px 12px 8px; }
-  .fold { cursor:pointer; }
-  .hidden { display:none; }
+  .empty { padding:10px; color:var(--muted); font-size:13px; }
+  .note { font-size:11.5px; color:var(--muted); margin:6px 2px; }
 </style>
 </head>
 <body>
 <header>
   <div class="top">
     <h1>정욱봇 뉴스</h1>
-    <div class="upd"><span id="upd">불러오는 중…</span><button id="re">새로고침</button></div>
+    <div class="upd"><span id="upd">불러오는 중…</span><button id="re" type="button">새로 받기</button></div>
   </div>
-  <div class="tabs">
-    <button class="tab on" data-v="sec">미국 섹터별</button>
-    <button class="tab" data-v="kw">키워드 뉴스</button>
-  </div>
+  <div class="tabs" id="tabs"></div>
 </header>
-<main>
-  <section id="sec"></section>
-  <section id="kw" class="hidden"></section>
-</main>
-<script src="app.js?v=3"></script>
+<main id="main"></main>
+<script src="app.js?v=4"></script>
 </body>
 </html>

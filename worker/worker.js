@@ -1,37 +1,26 @@
 // 정욱봇 뉴스 실시간 자료 (Cloudflare Workers 무료)
-// 새로고침을 누르면 야후 시세와 구글 뉴스를 바로 받아 줍니다. 90초 동안은 저장본을 재사용합니다.
+// 새로고침을 누르면 야후 시세와 구글 뉴스를 바로 받아 줍니다. 60초 동안은 저장본을 재사용합니다.
 // 계산 방식은 scripts/fetch.py 와 같습니다. (기준은 PC 정욱봇)
 
 const ALLOW_ORIGIN = "https://110julee.github.io";
-const CACHE_SECONDS = 90;
+const CACHE_SECONDS = 60;
 const MAX_BYTES = 5 * 1024 * 1024;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
-const SECTORS = [
-  { name: "반도체", etf: "SOXX", theme: "반도체 대형주", q: '엔비디아 OR 필라델피아반도체 OR "미국 반도체"' },
-  { name: "빅테크·AI", etf: "XLK", theme: "AI·데이터센터", q: '빅테크 OR 마이크로소프트 OR "AI 데이터센터"' },
-  { name: "보안·소프트웨어", etf: "CIBR", theme: "AI 보안·양자보안", q: "사이버보안 OR 팔란티어 OR 크라우드스트라이크" },
-  { name: "양자", etf: "QTUM", theme: "양자보안", q: "양자컴퓨터 OR 아이온큐 OR 양자보안" },
-  { name: "헬스케어·바이오", etf: "XLV", theme: "의료AI·바이오", q: '일라이릴리 OR "미국 바이오" OR 헬스케어주' },
-  { name: "에너지·전력", etf: "XLE", theme: "전선·전력기기", q: '국제유가 OR "전력 인프라" OR 전력기기' },
-  { name: "산업·로봇·우주", etf: "XLI", theme: "로봇·우주항공", q: "휴머노이드 OR 우주항공 OR 스페이스X" },
-  { name: "금융", etf: "XLF", theme: "금융·코인", q: '비트코인 OR JP모건 OR "미국 은행"' },
-  { name: "소비·자동차", etf: "XLY", theme: "소비·2차전지", q: "테슬라 OR 아마존 OR 2차전지" },
-];
-const KEYWORDS = ["상업용 부동산", "빌딩 매매", "기준금리", "부동산 정책", "부동산 대출", "강서구 부동산", "특징주"];
-const KW_MUST = {
-  "강서구 부동산": ["강서", "마곡", "화곡", "발산", "가양", "등촌", "방화"],
-  "부동산 정책": ["부동산", "주택", "집값", "토허", "대책", "아파트"],
-  "상업용 부동산": ["상업", "빌딩", "오피스", "상가", "부동산"],
-  "빌딩 매매": ["빌딩", "건물", "오피스", "매매", "거래"],
-};
-const KW_QUERY = {
-  "상업용 부동산": '"상업용 부동산"',
-  "빌딩 매매": '"빌딩 매매" OR "빌딩 거래"',
-  "부동산 정책": '"부동산 정책" OR 부동산대책',
-  "부동산 대출": '"부동산 대출" OR 주담대',
-  "강서구 부동산": "강서구 부동산 OR 마곡 OR 화곡동 OR 등촌동",
-};
+// 기본 설정 (GitHub 저장소의 config.json 을 못 읽을 때만 사용)
+const DEFAULT_CFG = {"keywords": ["상업용 부동산", "빌딩 매매", "특징주", "정치"], "keyword_when": "7d", "keyword_limit": 20, "sector_news_limit": 6, "sectors": [{"name": "반도체", "etf": "SOXX", "theme": "반도체 대형주", "q": "엔비디아 OR 필라델피아반도체 OR \"미국 반도체\""}, {"name": "빅테크·AI", "etf": "XLK", "theme": "AI·데이터센터", "q": "빅테크 OR 마이크로소프트 OR \"AI 데이터센터\""}, {"name": "보안·소프트웨어", "etf": "CIBR", "theme": "AI 보안·양자보안", "q": "사이버보안 OR 팔란티어 OR 크라우드스트라이크"}, {"name": "양자", "etf": "QTUM", "theme": "양자보안", "q": "양자컴퓨터 OR 아이온큐 OR 양자보안"}, {"name": "헬스케어·바이오", "etf": "XLV", "theme": "의료AI·바이오", "q": "일라이릴리 OR \"미국 바이오\" OR 헬스케어주"}, {"name": "에너지·전력", "etf": "XLE", "theme": "전선·전력기기", "q": "국제유가 OR \"전력 인프라\" OR 전력기기"}, {"name": "산업·로봇·우주", "etf": "XLI", "theme": "로봇·우주항공", "q": "휴머노이드 OR 우주항공 OR 스페이스X"}, {"name": "금융", "etf": "XLF", "theme": "금융·코인", "q": "비트코인 OR JP모건 OR \"미국 은행\""}, {"name": "소비·자동차", "etf": "XLY", "theme": "소비·2차전지", "q": "테슬라 OR 아마존 OR 2차전지"}]};
+const CONFIG_URL = "https://raw.githubusercontent.com/110julee/jw-news/main/config.json";
+
+// PC 정욱봇 설정을 따르는 config.json 을 1분마다 새로 읽음 -> 키워드가 바뀌어도 이 코드는 다시 붙여넣을 필요 없음
+async function loadConfig() {
+  try {
+    const r = await fetch(CONFIG_URL, { cf: { cacheTtl: 60, cacheEverything: true }, signal: AbortSignal.timeout(5000) });
+    if (!r.ok) throw new Error("http " + r.status);
+    const c = await r.json();
+    if (!Array.isArray(c.sectors) || !Array.isArray(c.keywords)) throw new Error("bad config");
+    return c;
+  } catch (e) { return DEFAULT_CFG; }
+}
 
 const KST_OFF = 9 * 3600;
 
@@ -120,11 +109,12 @@ function decode(s) {
 }
 function tag(item, name) { const m = item.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`)); return m ? decode(m[1]) : ""; }
 
-async function googleNews(query, limit, must) {
-  const url = "https://news.google.com/rss/search?" + new URLSearchParams({ q: query + " when:1d", hl: "ko", gl: "KR", ceid: "KR:ko" });
+async function googleNews(query, limit, when, must) {
+  when = when || "1d";
+  const url = "https://news.google.com/rss/search?" + new URLSearchParams({ q: query + " when:" + when, hl: "ko", gl: "KR", ceid: "KR:ko" });
   let xml;
   try { xml = await get(url, "text"); } catch (e) { return []; }
-  const cutoff = Date.now() / 1000 - 24 * 3600;
+  const cutoff = Date.now() / 1000 - parseInt(when) * (when.endsWith("d") ? 86400 : 3600);
   const items = [], seen = new Set();
   for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     let title = tag(m[1], "title"); const link = tag(m[1], "link"); const src = tag(m[1], "source");
@@ -144,12 +134,14 @@ async function googleNews(query, limit, must) {
 }
 
 async function build() {
+  const cfg = await loadConfig();
+  const SECTORS = cfg.sectors, KEYWORDS = cfg.keywords;
   const nowTs = Math.floor(Date.now() / 1000);
   const day = prevWeekday(kstDate(nowTs));
   const [quotes, secNews, kwNews] = await Promise.all([
     Promise.all(SECTORS.map(s => sectorQuote(s.etf, day))),
-    Promise.all(SECTORS.map(s => googleNews(s.q, 6))),
-    Promise.all(KEYWORDS.map(k => googleNews(KW_QUERY[k] || k, 10, KW_MUST[k]))),
+    Promise.all(SECTORS.map(s => googleNews(s.q, cfg.sector_news_limit || 6, "1d"))),
+    Promise.all(KEYWORDS.map(k => googleNews(k, cfg.keyword_limit || 20, cfg.keyword_when || "7d"))),
   ]);
   const sectors = SECTORS.map((s, i) => ({ name: s.name, etf: s.etf, theme: s.theme, quote: quotes[i], news: secNews[i] }));
   const rk = x => { const v = x.quote.ok && x.quote.p1520 ? x.quote.p1520.chg : null; return v == null ? -999 : v; };
@@ -181,11 +173,15 @@ export default {
     if (request.method !== "GET" || url.pathname !== "/data") return new Response("not found", { status: 404 });
     const cache = caches.default;
     const key = new Request(url.origin + "/data");
+    const fresh = url.searchParams.get("fresh") === "1";
     const hit = await cache.match(key);
-    if (hit) return new Response(hit.body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": "hit" }) });
+    // 새로 받기 버튼(fresh=1)은 10초보다 오래된 저장본이면 바로 새로 받음
+    if (hit && !(fresh && Date.now() - +(hit.headers.get("X-Built") || 0) > 10000)) {
+      return new Response(hit.body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": "hit" }) });
+    }
     const data = await build();
     const body = JSON.stringify(data);
-    ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}` } })));
+    ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}`, "X-Built": String(Date.now()) } })));
     return new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": "miss" }) });
   },
 };
