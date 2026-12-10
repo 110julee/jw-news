@@ -105,6 +105,33 @@ function status(){
   $("#upd").textContent = (d === LIVE ? "실시간 " : "업데이트 ") + d.updated.slice(11) + " (" + (mins < 1 ? "방금" : mins + "분 전") + ")";
 }
 
+// 실시간: 섹터 시세·섹터 기사·키워드 기사를 하나씩 따로 받아 합침 (무료 한도 안에서)
+async function loadLive(manual){
+  const f = manual ? "&fresh=1" : "", t = "&t=" + Date.now();
+  const enc = encodeURIComponent;
+  const quoteReqs = CFG.sectors.map(s => getJson(LIVE_URL + "/quote?etf=" + enc(s.etf) + f + t, 20000));
+  const secNewsReqs = CFG.sectors.map(s => getJson(LIVE_URL + "/news?q=" + enc(s.q) + f + t, 20000));
+  const kwReqs = CFG.keywords.map(k => getJson(LIVE_URL + "/news?q=" + enc(k) + f + t, 20000));
+  const [qs, ns, ks] = await Promise.all([quoteReqs, secNewsReqs, kwReqs].map(x => Promise.allSettled(x)));
+  const val = r => r.status === "fulfilled" ? r.value : null;
+  const ghSec = etf => GH && okData(GH) ? GH.sectors.find(x => x.etf === etf) : null;
+  const ghKw = k => GH && okData(GH) ? GH.keywords.find(x => x.k === k) : null;
+  let okQuotes = 0, baseDay = "";
+  const sectors = CFG.sectors.map((s, i) => {
+    let q = val(qs[i]); const n = val(ns[i]);
+    if(q && q.ok){ okQuotes++; baseDay = baseDay || q.base_day; } else { const g = ghSec(s.etf); q = g ? g.quote : { ok:false }; }
+    const news = n && Array.isArray(n.news) ? n.news : ((ghSec(s.etf) || {}).news || []);
+    return { name: s.name, etf: s.etf, theme: s.theme, quote: q, news };
+  });
+  if(!okQuotes) return null;
+  const keywords = CFG.keywords.map((k, i) => { const n = val(ks[i]); return { k, news: n && Array.isArray(n.news) ? n.news : ((ghKw(k) || {}).news || []) }; });
+  const now = new Date(Date.now() + 9 * 3600 * 1000);
+  const p2 = x => String(x).padStart(2, "0");
+  return { source: "live", sectors, keywords, base_day: baseDay,
+    updated: `${now.getUTCFullYear()}-${p2(now.getUTCMonth()+1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}`,
+    updated_ts: Math.floor(Date.now() / 1000) };
+}
+
 async function load(manual){
   if(busy) return;
   busy = true;
@@ -112,14 +139,10 @@ async function load(manual){
   btn.disabled = true; btn.textContent = "받는 중…";
   const before = main() ? main().updated_ts : 0;
   const t = Date.now();
-  const [c, l, g] = await Promise.allSettled([
-    getJson("config.json?t=" + t, 10000),
-    getJson(LIVE_URL + "/data" + (manual ? "?fresh=1&t=" + t : ""), 20000),
-    getJson("data/news.json?t=" + t, 15000),
-  ]);
-  if(c.status === "fulfilled" && c.value && Array.isArray(c.value.keywords)) CFG = c.value;
-  if(l.status === "fulfilled" && okData(l.value)) LIVE = l.value;
+  const [c, g] = await Promise.allSettled([getJson("config.json?t=" + t, 10000), getJson("data/news.json?t=" + t, 15000)]);
+  if(c.status === "fulfilled" && c.value && Array.isArray(c.value.keywords) && Array.isArray(c.value.sectors)) CFG = c.value;
   if(g.status === "fulfilled" && okData(g.value)) GH = g.value;
+  if(CFG){ const l = await loadLive(manual); if(l) LIVE = l; }
   if(VIEW !== "sec" && CFG && !CFG.keywords.includes(VIEW.slice(3))) VIEW = "sec";
   renderTabs(); render(); status();
   if(manual){
@@ -132,7 +155,7 @@ async function load(manual){
 
 $("#re").addEventListener("click", () => load(true));
 document.addEventListener("visibilitychange", () => { if(!document.hidden) load(false); });
-setInterval(() => load(false), 60 * 1000);
+setInterval(() => load(false), 2 * 60 * 1000);
 setInterval(status, 30 * 1000);
 load(false);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});

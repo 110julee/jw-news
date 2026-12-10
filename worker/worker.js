@@ -1,5 +1,6 @@
 // 정욱봇 뉴스 실시간 자료 (Cloudflare Workers 무료)
-// 새로고침을 누르면 야후 시세와 구글 뉴스를 바로 받아 줍니다. 60초 동안은 저장본을 재사용합니다.
+// 새로 받기를 누르면 야후 시세와 구글 뉴스를 바로 받아 줍니다. 무료 한도(계산 시간)를 넘지 않게 섹터·키워드별로 나눠서 받습니다.
+// 60초 동안은 저장본을 재사용합니다. 받을 수 있는 종목·검색어는 저장소의 config.json 에 있는 것만입니다.
 // 계산 방식은 scripts/fetch.py 와 같습니다. (기준은 PC 정욱봇)
 
 const ALLOW_ORIGIN = "https://110julee.github.io";
@@ -53,9 +54,11 @@ function prevWeekday(k) {
 }
 function kstTs(day, h, mi) { return Date.UTC(day.y, day.m - 1, day.d, h, mi) / 1000 - KST_OFF; }
 // 뉴욕 현지시각 -> 타임스탬프 (서머타임 자동)
+let NYFMT = null;
 function nyOffset(ts) {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23",
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ts * 1000));
+  NYFMT = NYFMT || new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const parts = NYFMT.formatToParts(new Date(ts * 1000));
   const g = t => +parts.find(p => p.type === t).value;
   return (Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")) / 1000) - Math.floor(ts / 60) * 60;
 }
@@ -73,7 +76,8 @@ const r2 = v => Math.round(v * 100) / 100;
 async function sectorQuote(etf, day) {
   let res;
   try {
-    const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${etf}?interval=1m&range=5d&includePrePost=true`, "json");
+    const p1 = kstTs(day, 15, 20) - 40 * 3600, p2x = Math.floor(Date.now() / 1000) + 60;
+    const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(etf)}?interval=1m&period1=${p1}&period2=${p2x}&includePrePost=true`, "json");
     res = js.chart.result[0];
   } catch (e) { return { ok: false }; }
   const ts = res.timestamp || [], closes = (res.indicators.quote[0] || {}).close || [], meta = res.meta || {};
@@ -84,7 +88,9 @@ async function sectorQuote(etf, day) {
   const reg = bars.filter(b => b[0] >= o && b[0] < c);
   const now = Date.now() / 1000;
   const out = { ok: true };
-  const prevReg = bars.filter(b => b[0] < o && nyHour(b[0]) >= 9.5 && nyHour(b[0]) < 16);
+  const off = nyOffset(o);
+  const hr = t => { const d = new Date((t + off) * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
+  const prevReg = bars.filter(b => b[0] < o && hr(b[0]) >= 9.5 && hr(b[0]) < 16);
   if (prevReg.length) { const x = prevReg[prevReg.length - 1]; out.prev_reg_close = { base: r2(x[1]), time: kstStr(x[0]) }; }
   const rmt = meta.regularMarketTime, rmp = meta.regularMarketPrice;
   if (reg.length && typeof rmt === "number" && typeof rmp === "number" && rmt >= o && rmt <= c + 60) {
@@ -166,23 +172,50 @@ function headers(extra) {
   }, extra || {});
 }
 
+async function cached(ctx, keyUrl, ttl, fresh, make) {
+  const cache = caches.default;
+  const key = new Request(keyUrl);
+  const hit = await cache.match(key);
+  if (hit && !(fresh && Date.now() - +(hit.headers.get("X-Built") || 0) > 10000)) return [await hit.text(), "hit"];
+  const body = JSON.stringify(await make());
+  ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${ttl}`, "X-Built": String(Date.now()) } })));
+  return [body, "miss"];
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { headers: headers({ "Access-Control-Allow-Methods": "GET" }) });
-    if (request.method !== "GET" || url.pathname !== "/data") return new Response("not found", { status: 404 });
-    const cache = caches.default;
-    const key = new Request(url.origin + "/data");
+    if (request.method !== "GET") return new Response("not found", { status: 404 });
     const fresh = url.searchParams.get("fresh") === "1";
-    const hit = await cache.match(key);
-    // 새로 받기 버튼(fresh=1)은 10초보다 오래된 저장본이면 바로 새로 받음
-    if (hit && !(fresh && Date.now() - +(hit.headers.get("X-Built") || 0) > 10000)) {
-      return new Response(hit.body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": "hit" }) });
+    const reply = ([body, x]) => new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": x }) });
+    try {
+      if (url.pathname === "/quote") {
+        const cfg = await loadConfig();
+        const etf = url.searchParams.get("etf") || "";
+        if (!cfg.sectors.some(s => s.etf === etf)) return new Response("unknown", { status: 400, headers: headers() });
+        const day = prevWeekday(kstDate(Math.floor(Date.now() / 1000)));
+        return reply(await cached(ctx, url.origin + "/quote/" + etf, CACHE_SECONDS, fresh, async () => {
+          const q = await sectorQuote(etf, day);
+          q.base_day = `${p2(day.m)}/${p2(day.d)}(${"일월화수목금토"[day.wd]})`;
+          q.built_ts = Math.floor(Date.now() / 1000);
+          return q;
+        }));
+      }
+      if (url.pathname === "/news") {
+        const cfg = await loadConfig();
+        const q = url.searchParams.get("q") || "";
+        let when, n;
+        const sec = cfg.sectors.find(s => s.q === q);
+        if (sec) { when = "1d"; n = cfg.sector_news_limit || 6; }
+        else if (cfg.keywords.includes(q)) { when = cfg.keyword_when || "7d"; n = cfg.keyword_limit || 20; }
+        else return new Response("unknown", { status: 400, headers: headers() });
+        return reply(await cached(ctx, url.origin + "/news/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => ({ news: await googleNews(q, n, when), built_ts: Math.floor(Date.now() / 1000) })));
+      }
+    } catch (e) {
+      return new Response(JSON.stringify({ error: "fail" }), { status: 502, headers: headers() });
     }
-    const data = await build();
-    const body = JSON.stringify(data);
-    ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}`, "X-Built": String(Date.now()) } })));
-    return new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": "miss" }) });
+    return new Response("not found", { status: 404 });
   },
 };
 
