@@ -104,8 +104,12 @@ def sector_quote(etf, base_day):
     else:
         out["close"] = None
         out["live"] = now < c
+    if out.get("prev_reg_close") and out.get("close") is not None:
+        out["reg"] = round((out["close"] / out["prev_reg_close"]["base"] - 1) * 100, 2)
     for key, b in (("p1520", b1), ("p2000", b2)):
         x = last_at_or_before(bars, b)
+        if x and x[0] < b - 24 * 3600:
+            x = None  # 기준 시각 전 24시간 안에 거래가 없으면 못 받음 (PC와 같음)
         if x and out["close"] is not None:
             out[key] = {"base": round(x[1], 2), "time": kst_str(x[0]),
                         "chg": round((out["close"] / x[1] - 1) * 100, 2)}
@@ -169,6 +173,8 @@ def main():
     def rank_key(x):
         q = x["quote"]
         v = (q.get("p1520") or {}).get("chg") if q.get("ok") else None
+        if v is None and q.get("ok"):
+            v = q.get("reg")
         return -999 if v is None else v
     sectors.sort(key=rank_key, reverse=True)
 

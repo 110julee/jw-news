@@ -21,6 +21,9 @@ function pct(v){
 }
 function chg(s, which){ const q = s.quote || {}; const x = q.ok ? q[which] : null; return x ? x.chg : null; }
 const kr = s => chg(s, "p1520"), nx = s => chg(s, "p2000");
+const reg = s => (s.quote && s.quote.ok && s.quote.reg != null) ? s.quote.reg : null;
+// 정렬값: 고른 기준 -> 없으면 직전 정규장 대비(reg) -> 둘 다 없으면 맨 아래 (PC와 같음)
+const sortVal = (s, key) => key(s) ?? reg(s);
 
 async function getJson(url, ms){
   const ctl = new AbortController();
@@ -60,22 +63,23 @@ function renderTabs(){
 
 function renderSec(d){
   const key = SORT === "kr" ? kr : nx;
-  const list = d.sectors.slice().sort((a, b) => (key(b) ?? -999) - (key(a) ?? -999));
+  const list = d.sectors.slice().sort((a, b) => (sortVal(b, key) ?? -999) - (sortVal(a, key) ?? -999));
   const any = list.find(s => s.quote && s.quote.ok && s.quote.close_time) || {};
   const closeDay = any.quote ? any.quote.close_time.slice(0, 5) : "";
   let h = `<div class="bar"><div class="base">기준: ${esc(d.base_day)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
     <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>`;
   h += `<div class="box"><div class="cap">섹터 순위 · ${SORT === "kr" ? "한국마감대비" : "넥스트마감대비"} 많이 오른 순 (누르면 그 섹터 기사로 이동)</div>`;
   list.forEach((s, i) => {
-    const v = key(s), c = cls(v);
+    const v = sortVal(s, key), c = cls(v);
+    const regTxt = (kr(s) == null || nx(s) == null) && reg(s) != null ? ` · 직전 정규장 대비 <span class="${i === 0 ? "" : cls(reg(s))}">${pct(reg(s))}</span>` : "";
     h += `<button type="button" class="rank ${c} ${i === 0 ? "top" : ""}" data-i="${i}">
       <div class="l1"><span>${i+1}위 ${esc(s.name)} <span class="etf">${esc(s.etf)}</span></span></div>
-      <div class="l2">한국마감대비 <span class="${i === 0 ? "" : cls(kr(s))}">${pct(kr(s))}</span> / 넥스트마감대비 <span class="${i === 0 ? "" : cls(nx(s))}">${pct(nx(s))}</span> · 국내 참고: ${esc(s.theme)}</div>
+      <div class="l2">한국마감대비 <span class="${i === 0 ? "" : cls(kr(s))}">${pct(kr(s))}</span> / 넥스트마감대비 <span class="${i === 0 ? "" : cls(nx(s))}">${pct(nx(s))}</span>${regTxt} · 국내 참고: ${esc(s.theme)}</div>
     </button>`;
   });
   h += "</div>";
   list.forEach((s, i) => {
-    h += `<div class="box" id="s${i}"><div class="sec-h"><b class="${cls(key(s))}">${i+1}위 ${esc(s.name)}</b>
+    h += `<div class="box" id="s${i}"><div class="sec-h"><b class="${cls(sortVal(s, key))}">${i+1}위 ${esc(s.name)}</b>
       한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${newsList(s.news)}</div>`;
   });
   h += '<div class="note">참고용이며 투자 권유가 아닙니다.</div>';

@@ -92,6 +92,7 @@ async function sectorQuote(etf, day) {
   const hr = t => { const d = new Date((t + off) * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
   const prevReg = bars.filter(b => b[0] < o && hr(b[0]) >= 9.5 && hr(b[0]) < 16);
   if (prevReg.length) { const x = prevReg[prevReg.length - 1]; out.prev_reg_close = { base: r2(x[1]), time: kstStr(x[0]) }; }
+  // reg: 직전 정규장 마지막 봉 대비 종가 등락률 (한국/넥스트 기준가를 못 받을 때만 화면에 표시)
   const rmt = meta.regularMarketTime, rmp = meta.regularMarketPrice;
   if (reg.length && typeof rmt === "number" && typeof rmp === "number" && rmt >= o && rmt <= c + 60) {
     out.close = r2(rmp); out.close_time = kstStr(Math.min(rmt, c)); out.close_src = "official";
@@ -99,9 +100,11 @@ async function sectorQuote(etf, day) {
     const x = reg[reg.length - 1]; out.close = r2(x[1]); out.close_time = kstStr(x[0]); out.close_src = "last_bar";
   } else { out.close = null; }
   out.live = now < c;
+  if (out.prev_reg_close && out.close != null) out.reg = r2((out.close / out.prev_reg_close.base - 1) * 100);
   for (const [key, b] of [["p1520", b1], ["p2000", b2]]) {
     let x = null;
     for (const bar of bars) { if (bar[0] <= b) x = bar; else break; }
+    if (x && x[0] < b - 24 * 3600) x = null; // 기준 시각 전 24시간 안에 거래가 없으면 못 받음 (PC와 같음)
     if (x) out[key] = { base: r2(x[1]), time: kstStr(x[0]), chg: out.close != null ? r2((out.close / x[1] - 1) * 100) : null };
     else out[key] = null;
   }
