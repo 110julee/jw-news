@@ -110,30 +110,36 @@ function status(){
 }
 
 // 실시간: 섹터 시세·섹터 기사·키워드 기사를 하나씩 따로 받아 합침 (무료 한도 안에서)
+// 실시간: 시세를 먼저 받아 바로 보여 주고(빠름), 기사는 받아지는 대로 채움
 async function loadLive(manual){
   const f = manual ? "&fresh=1" : "", t = "&t=" + Date.now();
   const enc = encodeURIComponent;
-  const quoteReqs = CFG.sectors.map(s => getJson(LIVE_URL + "/quote?etf=" + enc(s.etf) + f + t, 20000));
-  const secNewsReqs = CFG.sectors.map(s => getJson(LIVE_URL + "/news?q=" + enc(s.q) + f + t, 20000));
-  const kwReqs = CFG.keywords.map(k => getJson(LIVE_URL + "/news?q=" + enc(k) + f + t, 20000));
-  const [qs, ns, ks] = await Promise.all([quoteReqs, secNewsReqs, kwReqs].map(x => Promise.allSettled(x)));
   const val = r => r.status === "fulfilled" ? r.value : null;
-  const ghSec = etf => GH && okData(GH) ? GH.sectors.find(x => x.etf === etf) : null;
-  const ghKw = k => GH && okData(GH) ? GH.keywords.find(x => x.k === k) : null;
+  const prev = (LIVE && okData(LIVE)) ? LIVE : GH;
+  const oldSec = etf => prev && okData(prev) ? prev.sectors.find(x => x.etf === etf) : null;
+  const oldKw = k => prev && okData(prev) ? prev.keywords.find(x => x.k === k) : null;
+  const secNewsP = Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/news?q=" + enc(s.q) + f + t, 20000)));
+  const kwP = Promise.allSettled(CFG.keywords.map(k => getJson(LIVE_URL + "/news?q=" + enc(k) + f + t, 20000)));
+  const qs = await Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/quote?etf=" + enc(s.etf) + f + t, 20000)));
   let okQuotes = 0, baseDay = "";
   const sectors = CFG.sectors.map((s, i) => {
-    let q = val(qs[i]); const n = val(ns[i]);
-    if(q && q.ok){ okQuotes++; baseDay = baseDay || q.base_day; } else { const g = ghSec(s.etf); q = g ? g.quote : { ok:false }; }
-    const news = n && Array.isArray(n.news) && n.news.length ? n.news : ((ghSec(s.etf) || {}).news || []);
-    return { name: s.name, etf: s.etf, theme: s.theme, quote: q, news };
+    let q = val(qs[i]);
+    if(q && q.ok){ okQuotes++; baseDay = baseDay || q.base_day; } else { const g = oldSec(s.etf); q = g ? g.quote : { ok:false }; }
+    return { name: s.name, etf: s.etf, theme: s.theme, quote: q, news: (oldSec(s.etf) || {}).news || [] };
   });
   if(!okQuotes) return null;
-  const keywords = CFG.keywords.map((k, i) => { const n = val(ks[i]); return { k, news: n && Array.isArray(n.news) && n.news.length ? n.news : ((ghKw(k) || {}).news || []) }; });
   const now = new Date(Date.now() + 9 * 3600 * 1000);
   const p2 = x => String(x).padStart(2, "0");
-  return { source: "live", sectors, keywords, base_day: baseDay,
+  const d = { source: "live", sectors, keywords: CFG.keywords.map(k => ({ k, news: (oldKw(k) || {}).news || [] })), base_day: baseDay,
     updated: `${now.getUTCFullYear()}-${p2(now.getUTCMonth()+1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}`,
     updated_ts: Math.floor(Date.now() / 1000) };
+  // 기사는 뒤에서 채움
+  Promise.all([secNewsP, kwP]).then(([ns, ks]) => {
+    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) d.sectors[i].news = n.news; });
+    ks.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) d.keywords[i].news = n.news; });
+    if(LIVE === d){ const y = window.scrollY; render(); window.scrollTo(0, y); }
+  });
+  return d;
 }
 
 async function load(manual){
