@@ -6,5 +6,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          curl -sS -m 60 -D - -H "Origin: https://110julee.github.io" "https://wispy-bar-1780.wjddnr2298.workers.dev/data" -o live.json | head -20
+          curl -sS -m 60 -D - -H "Origin: https://110julee.github.io" "https://wispy-bar-1780.wjddnr2298.workers.dev/data" -o live.json | head -3; echo BODY; head -c 600 live.json; echo
           python3 -c "import json;d=json.load(open('live.json'));print(d['updated'],d.get('source'),[k['k'] for k in d['keywords']]);[print(s['etf'],s['quote'].get('p1520'),s['quote'].get('p2000'),len(s['news'])) for s in d['sectors']]"
