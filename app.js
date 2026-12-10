@@ -248,6 +248,48 @@ async function load(manual){
   busy = false;
 }
 
+// ───── 일정 빠른 입력 (캘린더와 같은 방식, PC와 연동) ─────
+function p2d(n){ return String(n).padStart(2, "0"); }
+function ymdOf(d){ return d.getFullYear() + "-" + p2d(d.getMonth()+1) + "-" + p2d(d.getDate()); }
+function quickEvent(text){
+  let t = text.trim(); if(!t) return null;
+  const base = new Date(); base.setHours(0,0,0,0);
+  let date = ymdOf(base), time = "", end = "";
+  let m = t.match(/^(\d{6}|\d{4})\s+/);
+  if(m){
+    const s = m[1], y = s.length === 6 ? 2000 + +s.slice(0,2) : base.getFullYear();
+    const mo = +s.slice(-4, -2), d = +s.slice(-2), dt = new Date(y, mo-1, d);
+    if(dt.getMonth() === mo-1){ date = ymdOf(dt); t = t.slice(m[0].length); }
+  }
+  m = t.match(/(^|\s)(\d{1,2}):(\d{2})(?=\s|$)/);
+  if(m && +m[2] < 24 && +m[3] < 60){ time = p2d(+m[2]) + ":" + m[3]; t = (t.slice(0, m.index) + " " + t.slice(m.index + m[0].length)).trim(); }
+  m = t.match(/(\d+)박\s*(\d+)일/);
+  if(m && +m[2] > 1){ const e = new Date(date + "T00:00:00"); e.setDate(e.getDate() + +m[2] - 1); end = ymdOf(e); }
+  if(!t) return null;
+  return { id: crypto.randomUUID ? crypto.randomUUID() : "p-" + Date.now() + "-" + Math.random().toString(16).slice(2),
+    date, time, title: t.replace(/\s+/g, " "), category: "기타", memo: "", end, deleted: false, updated: new Date().toISOString() };
+}
+function qmsg(html, err){ const el = $("#qmsg"); el.innerHTML = html; el.classList.toggle("err", !!err); }
+async function quickAdd(){
+  const inp = $("#qadd"), key = localStorage.getItem("jw_cal_key") || "";
+  if(!key){ qmsg('캘린더 비밀번호를 먼저 넣어 주세요. <a href="calendar.html">캘린더 열기</a>', true); return; }
+  const e = quickEvent(inp.value);
+  if(!e){ qmsg("예) 261210 14:00 고객 미팅 처럼 써 주세요", true); return; }
+  $("#qaddb").disabled = true; qmsg("추가하는 중…");
+  try{
+    const r = await fetch(LIVE_URL + "/cal", { method: "POST", cache: "no-store", headers: { "X-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ events: [e] }) });
+    if(r.status === 401){ localStorage.removeItem("jw_cal_key"); qmsg('캘린더 비밀번호가 맞지 않아요. <a href="calendar.html">캘린더에서 다시 넣기</a>', true); return; }
+    if(!r.ok) throw new Error("http " + r.status);
+    const d = new Date(e.date + "T00:00:00");
+    const when = `${d.getMonth()+1}/${d.getDate()}(${"일월화수목금토"[d.getDay()]})` + (e.end ? "~" + (+e.end.slice(5,7)) + "/" + (+e.end.slice(8,10)) : "") + (e.time ? " " + e.time : "");
+    qmsg(`✓ ${esc(when)} '${esc(e.title)}' 일정을 넣었어요 (PC에도 반영) · <a href="calendar.html">캘린더 보기</a>`);
+    inp.value = "";
+  }catch(err){ qmsg("추가하지 못했어요. 인터넷 연결을 확인해 주세요.", true); }
+  finally{ $("#qaddb").disabled = false; }
+}
+$("#qaddb").addEventListener("click", quickAdd);
+$("#qadd").addEventListener("keydown", ev => { if(ev.key === "Enter"){ ev.preventDefault(); quickAdd(); } });
+
 $("#re").addEventListener("click", () => load(true));
 document.addEventListener("visibilitychange", () => { if(!document.hidden) load(false); });
 setInterval(() => load(false), 2 * 60 * 1000);
