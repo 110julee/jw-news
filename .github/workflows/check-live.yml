@@ -7,6 +7,10 @@ jobs:
     steps:
       - run: |
           B=https://wispy-bar-1780.wjddnr2298.workers.dev
-          for p in "/quote?etf=CIBR&fresh=1" "/quote?etf=SOXX" "/news?q=%EC%A0%95%EC%B9%98&fresh=1"; do
-            echo "== $p"; curl -sS -m 60 -o out.txt -w "%{http_code}\n" -H "Origin: https://110julee.github.io" "$B$p"; head -c 400 out.txt; echo
+          for e in SOXX XLK CIBR QTUM XLV XLE XLI XLF XLY; do
+            curl -sS -m 60 -o q.json -w "$e %{http_code} %{time_total}s " -H "Origin: https://110julee.github.io" "$B/quote?etf=$e&fresh=1"
+            python3 -c "import json;q=json.load(open('q.json'));print(q.get('p1520',{}).get('chg'),q.get('p2000',{}).get('chg'),q.get('close'),'reg' in q)" || head -c 200 q.json
           done
+          curl -sS -m 60 -D h.txt -o n.json -w "news %{http_code} %{time_total}s\n" -H "Origin: https://110julee.github.io" "$B/news?q=%EC%A0%95%EC%B9%98&fresh=1"
+          grep -i "access-control" h.txt; python3 -c "import json;d=json.load(open('n.json'));print(len(d['news']),d['news'][0]['t'] if d['news'] else '')"
+          curl -sS -o /dev/null -w "evil %{http_code}\n" "$B/quote?etf=AAPL"
