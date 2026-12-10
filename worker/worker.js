@@ -25,12 +25,12 @@ async function loadConfig() {
 
 const KST_OFF = 9 * 3600;
 
-async function get(url, type) {
+async function get(url, type, tries = 2, ms = 12000) {
   if (!url.startsWith("https://")) throw new Error("https only");
   let last;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "*/*" }, signal: AbortSignal.timeout(12000) });
+      const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "*/*" }, signal: AbortSignal.timeout(ms) });
       if (!r.ok) throw new Error("http " + r.status);
       const buf = await r.arrayBuffer();
       if (buf.byteLength > MAX_BYTES) throw new Error("too big");
@@ -118,15 +118,12 @@ function decode(s) {
 }
 function tag(item, name) { const m = item.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`)); return m ? decode(m[1]) : ""; }
 
-async function googleNews(query, limit, when, must) {
-  when = when || "1d";
-  const url = "https://news.google.com/rss/search?" + new URLSearchParams({ q: query + " when:" + when, hl: "ko", gl: "KR", ceid: "KR:ko" });
-  let xml;
-  try { xml = await get(url, "text"); } catch (e) { return []; }
-  const cutoff = Date.now() / 1000 - parseInt(when) * (when.endsWith("d") ? 86400 : 3600);
+function parseItems(xml, cutoff, must, bing) {
   const items = [], seen = new Set();
   for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
-    let title = tag(m[1], "title"); const link = tag(m[1], "link"); const src = tag(m[1], "source");
+    let title = tag(m[1], "title"), link = tag(m[1], "link");
+    const src = bing ? tag(m[1], "News:Source") : tag(m[1], "source");
+    if (bing) { try { link = new URL(link).searchParams.get("url") || ""; } catch (e) { link = ""; } }
     if (src && title.endsWith(" - " + src)) title = title.slice(0, -(" - " + src).length);
     const t = Date.parse(tag(m[1], "pubDate")); const ts = isNaN(t) ? null : Math.floor(t / 1000);
     if (ts && ts < cutoff) continue;
@@ -139,7 +136,26 @@ async function googleNews(query, limit, when, must) {
     items.push({ t: title, u: link, s: src.slice(0, 60), ts });
   }
   items.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-  return items.slice(0, limit);
+  return items;
+}
+
+// 구글 뉴스(PC와 같은 곳)를 먼저 시도하고, 클라우드플레어에서 막히면 빙 뉴스로 대신 받음
+async function googleNews(query, limit, when, must, info) {
+  when = when || "1d";
+  info = info || {};
+  const cutoff = Date.now() / 1000 - parseInt(when) * (when.endsWith("d") ? 86400 : 3600);
+  try {
+    const url = "https://news.google.com/rss/search?" + new URLSearchParams({ q: query + " when:" + when, hl: "ko", gl: "KR", ceid: "KR:ko" });
+    const items = parseItems(await get(url, "text", 1, 6000), cutoff, must, false);
+    if (items.length) { info.src = "google"; return items.slice(0, limit); }
+    info.google = "empty";
+  } catch (e) { info.google = String(e && e.message || e).slice(0, 80); }
+  try {
+    const url = "https://www.bing.com/news/search?" + new URLSearchParams({ q: query, format: "rss", setlang: "ko-KR", cc: "KR", qft: when === "1d" ? 'interval="7"' : 'interval="8"' });
+    const items = parseItems(await get(url, "text", 1, 8000), cutoff, must, true);
+    info.src = "bing";
+    return items.slice(0, limit);
+  } catch (e) { info.bing = String(e && e.message || e).slice(0, 80); return []; }
 }
 
 async function build() {
@@ -213,7 +229,7 @@ export default {
         if (sec) { when = "1d"; n = cfg.sector_news_limit || 6; }
         else if (cfg.keywords.includes(q)) { when = cfg.keyword_when || "7d"; n = cfg.keyword_limit || 20; }
         else return new Response("unknown", { status: 400, headers: headers() });
-        return reply(await cached(ctx, url.origin + "/news/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => ({ news: await googleNews(q, n, when), built_ts: Math.floor(Date.now() / 1000) })));
+        return reply(await cached(ctx, url.origin + "/news/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
       }
     } catch (e) {
       return new Response(JSON.stringify({ error: "fail" }), { status: 502, headers: headers() });

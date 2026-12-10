@@ -124,11 +124,11 @@ async function loadLive(manual){
   const sectors = CFG.sectors.map((s, i) => {
     let q = val(qs[i]); const n = val(ns[i]);
     if(q && q.ok){ okQuotes++; baseDay = baseDay || q.base_day; } else { const g = ghSec(s.etf); q = g ? g.quote : { ok:false }; }
-    const news = n && Array.isArray(n.news) ? n.news : ((ghSec(s.etf) || {}).news || []);
+    const news = n && Array.isArray(n.news) && n.news.length ? n.news : ((ghSec(s.etf) || {}).news || []);
     return { name: s.name, etf: s.etf, theme: s.theme, quote: q, news };
   });
   if(!okQuotes) return null;
-  const keywords = CFG.keywords.map((k, i) => { const n = val(ks[i]); return { k, news: n && Array.isArray(n.news) ? n.news : ((ghKw(k) || {}).news || []) }; });
+  const keywords = CFG.keywords.map((k, i) => { const n = val(ks[i]); return { k, news: n && Array.isArray(n.news) && n.news.length ? n.news : ((ghKw(k) || {}).news || []) }; });
   const now = new Date(Date.now() + 9 * 3600 * 1000);
   const p2 = x => String(x).padStart(2, "0");
   return { source: "live", sectors, keywords, base_day: baseDay,
