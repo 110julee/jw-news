@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4a2c17">
+<meta name="color-scheme" content="light only">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="캘린더">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="../icon-192.png">
+<link rel="icon" href="../icon-192.png">
+<title>캘린더</title>
+<style>
+  :root { --side:#4a2c17; --brown:#6B4423; --cream:#F3EADB; --card:#fffaf2; --line:#e6dac6; --muted:#8a7a66; --sun:#C83C3C; --sat:#2F5FB3; --today:#f1e3cc; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--cream); color:#2b1d12; font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size:15px; }
+  header { position:sticky; top:0; z-index:5; background:var(--side); color:#fff; padding:calc(env(safe-area-inset-top) + 8px) 10px 8px; }
+  .nav { display:flex; gap:6px; align-items:center; }
+  .nav a { color:#e8d9c4; text-decoration:none; padding:6px 10px; border-radius:4px; font-size:15px; }
+  .nav a.on { background:var(--brown); color:#fff; font-weight:700; }
+  .nav .st { margin-left:auto; font-size:11.5px; opacity:.85; text-align:right; }
+  .ctl { display:flex; align-items:center; gap:6px; margin-top:8px; }
+  .ctl button { background:#fff; color:var(--brown); border:1px solid #d9c9b0; border-radius:4px; padding:7px 10px; font-size:14px; min-height:36px; }
+  .ctl button.on { background:var(--brown); color:#fff; border-color:var(--brown); font-weight:700; }
+  .ctl .ttl { font-size:17px; font-weight:800; color:#fff; flex:1; text-align:center; white-space:nowrap; }
+  main { padding:8px 8px calc(env(safe-area-inset-bottom) + 30px); max-width:760px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(7, 1fr); background:var(--card); border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .dow { text-align:center; font-size:12.5px; padding:6px 0; background:#efe2cc; color:var(--brown); font-weight:700; }
+  .dow.s0 { color:var(--sun); } .dow.s6 { color:var(--sat); }
+  .cell { min-height:74px; border-top:1px solid var(--line); border-left:1px solid var(--line); padding:3px 2px; font-size:11px; overflow:hidden; cursor:pointer; }
+  .cell:nth-child(7n+1) { border-left:0; }
+  .cell .n { font-size:12.5px; font-weight:700; padding-left:2px; }
+  .cell.s0 .n, .cell.hol .n { color:var(--sun); } .cell.s6 .n { color:var(--sat); }
+  .cell.other { opacity:.4; }
+  .cell.today { background:var(--today); }
+  .cell.sel { outline:2px solid var(--brown); outline-offset:-2px; }
+  .hn { color:var(--sun); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { color:#fff; border-radius:2px; padding:1px 3px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:10.5px; }
+  .more { color:var(--muted); font-size:10px; padding-left:2px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:6px; margin-top:10px; overflow:hidden; }
+  .cap { font-weight:800; color:var(--brown); padding:10px; border-bottom:1px solid var(--line); background:#f8f1e4; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .cap button { background:var(--brown); color:#fff; border:0; border-radius:4px; padding:7px 12px; font-size:14px; }
+  .quick { display:flex; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line); }
+  .quick input { flex:1; min-width:0; border:1px solid #d9c9b0; border-radius:4px; padding:8px; font-size:15px; background:#fff; }
+  .quick button { background:#fff; color:var(--brown); border:1px solid var(--brown); border-radius:4px; padding:0 12px; font-size:14px; }
+  .hint { font-size:11px; color:var(--muted); padding:0 10px 8px; }
+  .ev { display:flex; gap:8px; padding:9px 10px; border-bottom:1px solid #f0e6d4; cursor:pointer; }
+  .ev:last-child { border-bottom:0; }
+  .ev .c { width:4px; border-radius:2px; flex:none; }
+  .ev .t { flex:1; min-width:0; line-height:1.35; }
+  .ev .t b { font-weight:700; }
+  .ev .m { font-size:12px; color:var(--muted); }
+  .ev.hol .t { color:var(--sun); }
+  .empty { padding:10px; color:var(--muted); font-size:13px; }
+  .up { display:flex; gap:10px; padding:7px 10px; border-bottom:1px solid #f0e6d4; font-size:13.5px; cursor:pointer; }
+  .up .d { width:92px; flex:none; color:var(--muted); }
+  .up .x { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .up.hol .d, .up.hol .x { color:var(--sun); }
+  .wk .day { border-bottom:1px solid var(--line); }
+  .wk .dh { padding:7px 10px; font-weight:700; font-size:13.5px; background:#f8f1e4; display:flex; justify-content:space-between; cursor:pointer; }
+  .wk .dh.today { background:var(--today); }
+  .wk .dh.s0, .wk .dh.hol { color:var(--sun); } .wk .dh.s6 { color:var(--sat); }
+  dialog { border:0; border-radius:10px; padding:0; width:min(94vw, 460px); background:var(--card); color:inherit; }
+  dialog::backdrop { background:rgba(40,25,10,.45); }
+  .frm { padding:14px; display:grid; gap:9px; }
+  .frm h3 { margin:0 0 2px; color:var(--brown); }
+  .frm label { font-size:12.5px; color:var(--muted); display:grid; gap:3px; }
+  .frm input, .frm select, .frm textarea { border:1px solid #d9c9b0; border-radius:4px; padding:8px; font-size:15px; background:#fff; font-family:inherit; width:100%; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .btns { display:flex; gap:8px; justify-content:flex-end; margin-top:4px; }
+  .btns button { border-radius:4px; padding:9px 14px; font-size:15px; border:1px solid #d9c9b0; background:#fff; color:var(--brown); }
+  .btns .pri { background:var(--brown); color:#fff; border-color:var(--brown); }
+  .btns .del { color:#C83C3C; border-color:#e7b3b3; margin-right:auto; }
+  .lock { max-width:420px; margin:40px auto; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:18px; display:grid; gap:10px; }
+  .lock input { border:1px solid #d9c9b0; border-radius:4px; padding:10px; font-size:16px; }
+  .lock button { background:var(--brown); color:#fff; border:0; border-radius:4px; padding:10px; font-size:16px; }
+  .err { color:#C83C3C; font-size:13px; }
+</style>
+</head>
+<body data-mode="local">
+<header>
+  <div class="nav">
+    <a class="on">캘린더</a>
+    <span class="st" id="st"></span>
+  </div>
+  <div class="ctl" id="ctl">
+    <button type="button" id="prev">◀</button>
+    <span class="ttl" id="ttl"></span>
+    <button type="button" id="next">▶</button>
+  </div>
+  <div class="ctl" id="ctl2">
+    <button type="button" id="today">오늘</button>
+    <button type="button" data-v="m" class="vw on">월</button>
+    <button type="button" data-v="w" class="vw">주</button>
+    <button type="button" data-v="d" class="vw">일</button>
+    
+  </div>
+</header>
+<main id="main"></main>
+<dialog id="dlg"><form class="frm" id="frm" method="dialog"></form></dialog>
+<script src="../cal.js?v=2"></script>
+</body>
+</html>

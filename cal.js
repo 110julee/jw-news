@@ -7,9 +7,12 @@ const CATS = [["계약","#C0392B"],["잔금","#A04000"],["고객 미팅","#2E86C
 const COLOR = Object.fromEntries(CATS);
 const DOW = "일월화수목금토";
 const $ = s => document.querySelector(s);
-const LS = { key: "jw_cal_key", ev: "jw_cal_events", pend: "jw_cal_pending" };
+// 빈 양식(남에게 주는 캘린더): 서버 연동 없이 이 폰에만 저장
+const LOCAL = document.body.dataset.mode === "local";
+const LS = LOCAL ? { key: "blank_cal_key", ev: "blank_cal_events", pend: "blank_cal_pending" }
+                 : { key: "jw_cal_key", ev: "jw_cal_events", pend: "jw_cal_pending" };
 
-let KEY = localStorage.getItem(LS.key) || "";
+let KEY = LOCAL ? "local" : (localStorage.getItem(LS.key) || "");
 let EVENTS = JSON.parse(localStorage.getItem(LS.ev) || "[]");
 let PENDING = JSON.parse(localStorage.getItem(LS.pend) || "[]");
 let HOL = {};
@@ -29,6 +32,7 @@ function save(){ localStorage.setItem(LS.ev, JSON.stringify(EVENTS)); localStora
 
 // ───── 서버와 맞추기 (최신 수정이 이김) ─────
 async function sync(manual){
+  if(LOCAL){ render(); return; }
   if(!KEY || syncing) return;
   syncing = true; setStatus(manual ? "받는 중…" : null);
   try{
@@ -53,6 +57,7 @@ async function sync(manual){
 }
 function setStatus(txt){
   const el = $("#st");
+  if(LOCAL){ el.textContent = "이 폰에만 저장돼요"; return; }
   if(txt){ el.textContent = txt; return; }
   if(syncErr){ el.textContent = syncErr; return; }
   if(!lastSync){ el.textContent = ""; return; }
@@ -63,7 +68,8 @@ function change(e){
   e.updated = new Date().toISOString();
   const i = EVENTS.findIndex(x => x.id === e.id);
   if(i >= 0) EVENTS[i] = e; else EVENTS.push(e);
-  PENDING = PENDING.filter(x => x.id !== e.id); PENDING.push(e);
+  if(!LOCAL){ PENDING = PENDING.filter(x => x.id !== e.id); PENDING.push(e); }
+  if(LOCAL && e.deleted) EVENTS = EVENTS.filter(x => x.id !== e.id);
   save(); render(); sync(false);
 }
 
@@ -188,7 +194,7 @@ function edit(e){
     v.end = g("end") && g("end") > v.date ? g("end") : "";
     dlg.close(); change(v);
   };
-  if(!isNew) $("#fdel").onclick = () => { if(confirm("이 일정을 지울까요? PC에서도 지워져요.")){ v.deleted = true; dlg.close(); change(v); } };
+  if(!isNew) $("#fdel").onclick = () => { if(confirm(LOCAL ? "이 일정을 지울까요?" : "이 일정을 지울까요? PC에서도 지워져요.")){ v.deleted = true; dlg.close(); change(v); } };
   f.onsubmit = ev => ev.preventDefault();
   dlg.showModal();
 }
@@ -197,10 +203,10 @@ $("#prev").addEventListener("click", () => { CUR = VIEW === "m" ? new Date(CUR.g
 $("#next").addEventListener("click", () => { CUR = VIEW === "m" ? new Date(CUR.getFullYear(), CUR.getMonth() + 1, 1) : addDays(CUR, VIEW === "w" ? 7 : 1); if(VIEW !== "m") SEL = new Date(CUR); render(); });
 $("#today").addEventListener("click", () => { CUR = today(); SEL = today(); render(); });
 document.querySelectorAll(".vw").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; CUR = new Date(SEL); render(); }));
-$("#sync").addEventListener("click", () => sync(true));
+if($("#sync")) $("#sync").addEventListener("click", () => sync(true));
 document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(false); });
 setInterval(() => sync(false), 60 * 1000);
 setInterval(() => setStatus(), 30 * 1000);
-fetch("holidays.json", { cache: "no-store" }).then(r => r.json()).then(h => { HOL = h || {}; render(); }).catch(() => {});
+fetch((LOCAL ? "../" : "") + "holidays.json", { cache: "no-store" }).then(r => r.json()).then(h => { HOL = h || {}; render(); }).catch(() => {});
 render(); sync(false);
-if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator) navigator.serviceWorker.register((LOCAL ? "../" : "") + "sw.js").catch(()=>{});
