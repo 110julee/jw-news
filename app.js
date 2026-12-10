@@ -279,6 +279,7 @@ async function quickAdd(){
   try{
     const r = await fetch(LIVE_URL + "/cal", { method: "POST", cache: "no-store", headers: { "X-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ events: [e] }) });
     if(r.status === 401){ localStorage.removeItem("jw_cal_key"); qmsg('캘린더 비밀번호가 맞지 않아요. <a href="calendar.html">캘린더에서 다시 넣기</a>', true); return; }
+    if(r.status === 429){ qmsg("비밀번호를 여러 번 틀려서 15분 동안 잠겼어요. 잠시 뒤 다시 해 주세요.", true); return; }
     if(!r.ok) throw new Error("http " + r.status);
     const d = new Date(e.date + "T00:00:00");
     const when = `${d.getMonth()+1}/${d.getDate()}(${"일월화수목금토"[d.getDay()]})` + (e.end ? "~" + (+e.end.slice(5,7)) + "/" + (+e.end.slice(8,10)) : "") + (e.time ? " " + e.time : "");

@@ -1,9 +1,0 @@
-name: 실시간 주소 점검 (임시)
-on: workflow_dispatch
-permissions: {}
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          curl -sS -m 30 -o c.txt -w "cal %{http_code}\n" -H "X-Key: wrong-key-test" https://wispy-bar-1780.wjddnr2298.workers.dev/cal; head -c 100 c.txt; echo

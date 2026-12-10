@@ -192,13 +192,31 @@ const CAL_KEY_NAME = "events";
 const CAL_MAX = 3000;
 const s200 = v => String(v ?? "").slice(0, 200);
 
-function keyOk(request, env) {
+// 비밀번호 비교: 길이와 상관없이 같은 시간이 걸리도록 해시로 비교
+async function sha(s) { return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))); }
+async function keyOk(request, env) {
   const want = env.CAL_KEY || "";
-  const got = request.headers.get("X-Key") || "";
-  if (want.length < 4 || got.length !== want.length) return false;
+  const got = (request.headers.get("X-Key") || "").slice(0, 200);
+  if (want.length < 4 || !got) return false;
+  const [a, b] = await Promise.all([sha(want), sha(got)]);
   let d = 0;
-  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
   return d === 0;
+}
+// 비밀번호를 여러 번 틀리면 잠시 막기 (접속 주소별, 10분에 5번 틀리면 15분 차단)
+const FAILS = new Map();
+function blocked(ip) {
+  const f = FAILS.get(ip);
+  return !!(f && f.until && f.until > Date.now());
+}
+function noteFail(ip) {
+  const now = Date.now();
+  let f = FAILS.get(ip);
+  if (!f || now - f.first > 10 * 60000) f = { first: now, n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 5) f.until = now + 15 * 60000;
+  FAILS.set(ip, f);
+  if (FAILS.size > 5000) FAILS.clear();
 }
 function cleanEvent(e) {
   if (!e || typeof e !== "object") return null;
@@ -240,11 +258,18 @@ function calMerge(cur, incoming) {
 async function calHandle(request, env) {
   const h = headers({ "Cache-Control": "no-store" });
   if (!env.CAL || !env.CAL_KEY) return new Response(JSON.stringify({ error: "setup" }), { status: 503, headers: h });
-  if (!keyOk(request, env)) return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: h });
+  const ip = request.headers.get("CF-Connecting-IP") || "?";
+  if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: Object.assign(h, { "Retry-After": "900" }) });
+  if (!(await keyOk(request, env))) {
+    noteFail(ip);
+    await new Promise(r => setTimeout(r, 800));
+    return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: h });
+  }
+  FAILS.delete(ip);
   let list = await calLoad(env);
   if (request.method === "POST") {
     const text = await request.text();
-    if (text.length > 2000000) return new Response(JSON.stringify({ error: "big" }), { status: 413, headers: h });
+    if (text.length > 1000000) return new Response(JSON.stringify({ error: "big" }), { status: 413, headers: h });
     let body; try { body = JSON.parse(text); } catch (e) { return new Response(JSON.stringify({ error: "json" }), { status: 400, headers: h }); }
     const incoming = Array.isArray(body) ? body : Array.isArray(body.events) ? body.events : [];
     const m = calMerge(list, incoming.slice(0, CAL_MAX));
@@ -260,6 +285,8 @@ function headers(extra) {
     "Access-Control-Allow-Origin": ALLOW_ORIGIN,
     "Vary": "Origin",
     "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
   }, extra || {});
 }
 
@@ -277,6 +304,9 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { headers: headers({ "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "X-Key, Content-Type", "Access-Control-Max-Age": "86400" }) });
+    // 다른 사이트에서 브라우저로 부르는 것은 막음 (PC 정욱봇처럼 Origin 이 없는 요청은 허용)
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== ALLOW_ORIGIN) return new Response("forbidden", { status: 403 });
     if (url.pathname === "/cal" && (request.method === "GET" || request.method === "POST")) {
       try { return await calHandle(request, env); }
       catch (e) { return new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: headers() }); }

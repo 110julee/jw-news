@@ -42,6 +42,7 @@ async function sync(manual){
       body: send.length ? JSON.stringify({ events: send }) : undefined });
     if(r.status === 401){ KEY = ""; localStorage.removeItem(LS.key); syncErr = "비밀번호가 맞지 않아요"; render(); return; }
     if(r.status === 503){ syncErr = "Cloudflare 설정이 아직 안 됐어요"; return; }
+    if(r.status === 429){ syncErr = "비밀번호를 여러 번 틀려서 15분 동안 잠겼어요"; KEY = ""; localStorage.removeItem(LS.key); render(); return; }
     if(!r.ok) throw new Error("http " + r.status);
     const j = await r.json();
     if(!Array.isArray(j.events)) throw new Error("bad");
@@ -121,7 +122,7 @@ function upcoming(){
   }
   for(let d = t; d <= end; d = addDays(d, 1)){ const s = ymd(d); if(HOL[s]) rows.push({ k: s + "00", d: md(s), x: "[공휴일] " + HOL[s], date: s, hol: true }); }
   rows.sort((a, b) => a.k.localeCompare(b.k));
-  return `<div class="box"><div class="cap"><span>다가오는 일정·공휴일 (30일)</span></div>${rows.length ? rows.map(r => `<div class="up ${r.hol ? "hol" : ""}" data-d="${r.date}"><span class="d">${esc(r.d)}</span><span class="x" ${r.hol ? "" : `style="color:${r.c}"`}>${esc(r.x)}</span></div>`).join("") : '<div class="empty">없음</div>'}</div>`;
+  return `<div class="box"><div class="cap"><span>다가오는 일정·공휴일 (30일)</span></div>${rows.length ? rows.map(r => `<div class="up ${r.hol ? "hol" : ""}" data-d="${esc(r.date)}"><span class="d">${esc(r.d)}</span><span class="x" ${r.hol ? "" : `style="color:${r.c}"`}>${esc(r.x)}</span></div>`).join("") : '<div class="empty">없음</div>'}</div>`;
 }
 function monthView(){
   const first = new Date(CUR.getFullYear(), CUR.getMonth(), 1), start = addDays(first, -first.getDay()), t = ymd(today()), sel = ymd(SEL);
@@ -204,6 +205,13 @@ $("#next").addEventListener("click", () => { CUR = VIEW === "m" ? new Date(CUR.g
 $("#today").addEventListener("click", () => { CUR = today(); SEL = today(); render(); });
 document.querySelectorAll(".vw").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; CUR = new Date(SEL); render(); }));
 if($("#sync")) $("#sync").addEventListener("click", () => sync(true));
+// 이 폰에서 캘린더 잠그기: 기억한 비밀번호와 저장본을 지움 (다시 열 때 비밀번호 필요)
+if($("#lockb")) $("#lockb").addEventListener("click", () => {
+  if(!confirm("이 폰에서 캘린더를 잠글까요? 다음에 열 때 비밀번호를 다시 넣어야 해요.")) return;
+  KEY = ""; EVENTS = []; PENDING = [];
+  [LS.key, LS.ev, LS.pend].forEach(k => localStorage.removeItem(k));
+  render();
+});
 document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(false); });
 setInterval(() => sync(false), 60 * 1000);
 setInterval(() => setStatus(), 30 * 1000);
