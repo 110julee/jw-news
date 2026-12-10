@@ -6,9 +6,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          B=https://wispy-bar-1780.wjddnr2298.workers.dev
-          for q in "%EC%A0%95%EC%B9%98" "%ED%8A%B9%EC%A7%95%EC%A3%BC" "%EC%83%81%EC%97%85%EC%9A%A9%20%EB%B6%80%EB%8F%99%EC%82%B0" "%EB%B9%8C%EB%94%A9%20%EB%A7%A4%EB%A7%A4"; do
-            curl -sS -m 60 -o n.json -w "news %{http_code} %{time_total}s " -H "Origin: https://110julee.github.io" "$B/news?q=$q&fresh=1"
-            python3 -c "import json;d=json.load(open('n.json'));print(len(d['news']),d.get('info'),d['news'][0]['t'][:40] if d['news'] else '', d['news'][0]['u'][:60] if d['news'] else '')" || head -c 200 n.json
-          done
-          curl -sS -m 60 -o q.json -w "quote %{http_code}\n" "$B/quote?etf=SOXX"; head -c 200 q.json; echo
+          curl -sS -m 30 -o c.txt -w "cal %{http_code}\n" -H "X-Key: wrong-key-test" https://wispy-bar-1780.wjddnr2298.workers.dev/cal; head -c 100 c.txt; echo
