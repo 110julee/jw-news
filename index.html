@@ -25,7 +25,9 @@
   body { margin:0; background:var(--cream); color:#2b1d12; font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size:15px; }
   header { position:sticky; top:0; z-index:5; background:var(--side); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 12px 10px; }
   .top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  h1 { font-size:18px; margin:0; letter-spacing:-.3px; white-space:nowrap; }
+  .nv { color:#e8d9c4; text-decoration:none; padding:4px 8px; border-radius:4px; margin-right:2px; }
+  .nv.on { background:#6B4423; color:#fff; }
+  h1 { font-size:17px; margin:0; letter-spacing:-.3px; white-space:nowrap; }
   .upd { font-size:12px; opacity:.9; text-align:right; display:flex; align-items:center; gap:6px; }
   #re { background:var(--brown); color:#fff; border:1px solid #8a6040; border-radius:6px; padding:8px 12px; font-size:13px; min-height:36px; touch-action:manipulation; cursor:pointer; white-space:nowrap; }
   #re:disabled { opacity:.7; }
@@ -63,7 +65,7 @@
 <body>
 <header>
   <div class="top">
-    <h1>정욱봇 뉴스</h1>
+    <h1><span class="nv on">뉴스</span><a class="nv" href="calendar.html">캘린더</a></h1>
     <div class="upd"><span id="upd">불러오는 중…</span><button id="re" type="button">새로 받기</button></div>
   </div>
   <div class="tabs" id="tabs"></div>

@@ -182,6 +182,78 @@ async function build() {
   };
 }
 
+
+// ───────── 캘린더 (PC 정욱봇 ↔ 폰 양방향) ─────────
+// Cloudflare 설정: KV 저장소를 이름 CAL 로 연결, 비밀번호는 Secret 변수 CAL_KEY.
+// 일정은 비밀번호(X-Key)가 맞아야만 보거나 바꿀 수 있습니다.
+// 항목: {id, date, time, title, category, memo, end, updated(ISO), deleted}
+// 같은 id 가 양쪽에서 바뀌면 updated 가 더 늦은 쪽이 이깁니다. 지운 항목은 60일 뒤 정리합니다.
+const CAL_KEY_NAME = "events";
+const CAL_MAX = 3000;
+const s200 = v => String(v ?? "").slice(0, 200);
+
+function keyOk(request, env) {
+  const want = env.CAL_KEY || "";
+  const got = request.headers.get("X-Key") || "";
+  if (want.length < 4 || got.length !== want.length) return false;
+  let d = 0;
+  for (let i = 0; i < want.length; i++) d |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return d === 0;
+}
+function cleanEvent(e) {
+  if (!e || typeof e !== "object") return null;
+  const id = s200(e.id).trim();
+  const date = s200(e.date);
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const t = Date.parse(e.updated || "");
+  return {
+    id, date,
+    time: /^\d{2}:\d{2}$/.test(e.time || "") ? e.time : "",
+    title: s200(e.title), category: s200(e.category) || "기타",
+    memo: String(e.memo ?? "").slice(0, 2000),
+    end: /^\d{4}-\d{2}-\d{2}$/.test(e.end || "") ? e.end : "",
+    updated: isNaN(t) ? "1970-01-01T00:00:00.000Z" : new Date(t).toISOString(),
+    deleted: e.deleted === true,
+  };
+}
+async function calLoad(env) {
+  const raw = await env.CAL.get(CAL_KEY_NAME);
+  try { const a = JSON.parse(raw || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function calMerge(cur, incoming) {
+  const map = new Map(cur.map(e => [e.id, e]));
+  let changed = false;
+  for (const raw of incoming) {
+    const e = cleanEvent(raw);
+    if (!e) continue;
+    const old = map.get(e.id);
+    if (!old || Date.parse(e.updated) > Date.parse(old.updated)) {
+      if (!old || JSON.stringify(old) !== JSON.stringify(e)) changed = true;
+      map.set(e.id, e);
+    }
+  }
+  const cutoff = Date.now() - 60 * 86400000;
+  for (const [id, e] of map) if (e.deleted && Date.parse(e.updated) < cutoff) { map.delete(id); changed = true; }
+  const list = [...map.values()].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  return { list: list.slice(-CAL_MAX), changed };
+}
+async function calHandle(request, env) {
+  const h = headers({ "Cache-Control": "no-store" });
+  if (!env.CAL || !env.CAL_KEY) return new Response(JSON.stringify({ error: "setup" }), { status: 503, headers: h });
+  if (!keyOk(request, env)) return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: h });
+  let list = await calLoad(env);
+  if (request.method === "POST") {
+    const text = await request.text();
+    if (text.length > 2000000) return new Response(JSON.stringify({ error: "big" }), { status: 413, headers: h });
+    let body; try { body = JSON.parse(text); } catch (e) { return new Response(JSON.stringify({ error: "json" }), { status: 400, headers: h }); }
+    const incoming = Array.isArray(body) ? body : Array.isArray(body.events) ? body.events : [];
+    const m = calMerge(list, incoming.slice(0, CAL_MAX));
+    list = m.list;
+    if (m.changed) await env.CAL.put(CAL_KEY_NAME, JSON.stringify(list));
+  }
+  return new Response(JSON.stringify({ events: list, server_time: new Date().toISOString() }), { headers: h });
+}
+
 function headers(extra) {
   return Object.assign({
     "Content-Type": "application/json; charset=utf-8",
@@ -204,7 +276,11 @@ async function cached(ctx, keyUrl, ttl, fresh, make) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (request.method === "OPTIONS") return new Response(null, { headers: headers({ "Access-Control-Allow-Methods": "GET" }) });
+    if (request.method === "OPTIONS") return new Response(null, { headers: headers({ "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "X-Key, Content-Type", "Access-Control-Max-Age": "86400" }) });
+    if (url.pathname === "/cal" && (request.method === "GET" || request.method === "POST")) {
+      try { return await calHandle(request, env); }
+      catch (e) { return new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: headers() }); }
+    }
     if (request.method !== "GET") return new Response("not found", { status: 404 });
     const fresh = url.searchParams.get("fresh") === "1";
     const reply = ([body, x]) => new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": x }) });
