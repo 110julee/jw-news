@@ -1,9 +1,14 @@
 "use strict";
-// PC 정욱봇 뉴스 화면을 따라가는 폰 화면.
-// 실시간 자료(Cloudflare Workers)를 먼저 쓰고, 안 되면 GitHub 자료(data/news.json)를 씀.
+// PC 정욱봇 뉴스 화면(시장종합·테마 시세·미국 섹터별·키워드 탭)을 따라가는 폰 화면.
+// 공개 자료는 비밀번호 없이, 개인 자료(테마 시세·시가배팅·내 키워드)는 비밀번호가 있어야 받음.
 const LIVE_URL = "https://wispy-bar-1780.wjddnr2298.workers.dev";
 const $ = s => document.querySelector(s);
-let CFG = null, LIVE = null, GH = null, VIEW = "sec", SORT = "kr", busy = false;
+let CFG = null, GH = null, VIEW = "mk", SORT = "kr", GROUP = "", busy = false;
+let SECQ = {}, SECN = {}, BASEDAY = "";          // 섹터 시세·기사
+const KWN = {};                                   // 탭별 기사 {news, at}
+let MK = {}, CH_SYM = "^KS11", CH_IV = "5m", CHART = null;
+let THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
+const FIXED = ["시장종합", "테마 시세", "미국 섹터별"];
 
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ago(ts){
@@ -19,34 +24,47 @@ function pct(v){
   const n = String(Math.round(v * 100) / 100);
   return v >= 0 ? "▲ +" + n + "%" : "▼ " + n + "%";
 }
-function chg(s, which){ const q = s.quote || {}; const x = q.ok ? q[which] : null; return x ? x.chg : null; }
+function num(v, d){ return v == null ? "-" : Number(v).toLocaleString("ko-KR", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+function hm(ts){ if(!ts) return ""; const d = new Date(ts * 1000); return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; }
+function chg(s, which){ const q = SECQ[s.etf] || {}; const x = q.ok ? q[which] : null; return x ? x.chg : null; }
 const kr = s => chg(s, "p1520"), nx = s => chg(s, "p2000");
-const reg = s => (s.quote && s.quote.ok && s.quote.reg != null) ? s.quote.reg : null;
-// 정렬값: 고른 기준 -> 없으면 직전 정규장 대비(reg) -> 둘 다 없으면 맨 아래 (PC와 같음)
+const reg = s => { const q = SECQ[s.etf]; return (q && q.ok && q.reg != null) ? q.reg : null; };
 const sortVal = (s, key) => key(s) ?? reg(s);
 
-async function getJson(url, ms){
+const KEY = () => localStorage.getItem("jw_cal_key") || "";
+async function getJson(url, ms, auth){
   const ctl = new AbortController();
-  const tm = setTimeout(() => ctl.abort(), ms);
+  const tm = setTimeout(() => ctl.abort(), ms || 20000);
   try{
-    const r = await fetch(url, {cache:"no-store", signal: ctl.signal});
+    const h = {}; if(auth){ if(!KEY()) { NEEDKEY = true; throw new Error("nokey"); } h["X-Key"] = KEY(); }
+    const r = await fetch(url, {cache:"no-store", signal: ctl.signal, headers: h});
+    if(r.status === 401){ localStorage.removeItem("jw_cal_key"); NEEDKEY = true; throw new Error("key"); }
+    if(r.status === 429){ NEEDKEY = "wait"; throw new Error("wait"); }
     if(!r.ok) throw new Error("http " + r.status);
     return await r.json();
   } finally { clearTimeout(tm); }
 }
-const TABS = () => (CFG && (CFG.tabs || CFG.keywords)) || [];
-const okData = j => j && Array.isArray(j.sectors) && Array.isArray(j.keywords);
+const enc = encodeURIComponent;
+const val = r => r.status === "fulfilled" ? r.value : null;
 
-function main(){ return (LIVE && okData(LIVE)) ? LIVE : GH; }
-function keywordNews(k){
-  for(const d of [LIVE, GH]){
-    if(!okData(d)) continue;
-    const f = d.keywords.find(x => x.k === k);
-    if(f) return { news: f.news, src: d };
-  }
-  return null;
+// 탭 목록: PC 키워드 목록(비밀번호 저장소) → 없으면 기본(config.json)
+function kwList(){
+  let l = (PKW && Array.isArray(PKW.list) && PKW.list.length) ? PKW.list : (CFG ? (CFG.tabs || []) : []);
+  l = l.filter(k => !FIXED.includes(k));
+  if(!KEY()) l = l.filter(k => !(CFG.private_tabs || []).includes(k));
+  return [...new Set(l)];
 }
-
+function keyBox(why){
+  if(NEEDKEY === "wait") return `<div class="box"><div class="empty">비밀번호를 여러 번 틀려서 15분 동안 잠겼어요. 잠시 뒤 다시 해 주세요.</div></div>`;
+  return `<div class="box keyb"><div class="cap">${esc(why)} · 캘린더와 같은 비밀번호 (이 폰에만 저장)</div>
+    <div class="qrow"><input id="kin" type="password" autocomplete="current-password" placeholder="비밀번호"><button type="button" id="kbtn">확인</button></div></div>`;
+}
+function hookKey(){
+  const b = $("#kbtn"); if(!b) return;
+  const go = () => { const v = $("#kin").value.trim(); if(v.length < 4) return; localStorage.setItem("jw_cal_key", v); NEEDKEY = false; load(true); };
+  b.addEventListener("click", go);
+  $("#kin").addEventListener("keydown", e => { if(e.key === "Enter") go(); });
+}
 // ───── 읽은 기사(회색)·본 기사(NEW) 기억: 이 폰에 저장 (PC와 같은 방식) ─────
 const READ_KEY = "jw_news_read", SEEN_KEY = "jw_news_seen";
 let READ = new Set(JSON.parse(localStorage.getItem(READ_KEY) || "[]"));
@@ -96,52 +114,176 @@ function hookLinks(){
 }
 
 function renderTabs(){
-  const kws = TABS();
-  const tabs = [["sec", "미국 섹터별"], ...kws.map(k => ["kw:" + k, k])];
+  const tabs = [["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
-  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); }));
+  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
 }
 
-function renderSec(d){
+// ───── 시장종합 (PC와 같은 종목, 야후 무료) ─────
+const MK_KR = [["코스피","^KS11"],["코스닥","^KQ11"],["코스피200","^KS200"]];
+const MK_US = [["다우","^DJI"],["나스닥종합","^IXIC"],["S&P500","^GSPC"],["나스닥100선물","NQ=F"],["원/달러","KRW=X"],["한국 ETF(EWY)","EWY"]];
+const CH_BTN = [["코스피","^KS11"],["코스닥","^KQ11"],["코스피200","^KS200"],["나스닥100선물","NQ=F"]];
+const IV_BTN = [["5분","5m"],["일","1d"],["주","1wk"],["월","1mo"]];
+function mkRows(list){
+  return list.map(([n, s]) => {
+    const d = MK[s];
+    if(!d || d.price == null) return `<tr><td>${esc(n)}</td><td colspan="3" class="none">못 받음</td></tr>`;
+    const c = d.prev ? d.price - d.prev : null, p = d.prev ? (d.price / d.prev - 1) * 100 : null, k = cls(c);
+    return `<tr><td>${esc(n)}</td><td class="r b ${k}">${num(d.price, 2)}</td><td class="r ${k}">${c == null ? "" : (c >= 0 ? "▲ +" : "▼ ") + num(c, 2)}<br>${pct(p).replace(/^[▲▼] /, "")}</td><td class="r t">${hm(d.at)}</td></tr>`;
+  }).join("");
+}
+function renderMk(){
+  const btn = (arr, cur, a) => arr.map(([n, v]) => `<button type="button" class="chip ${v === cur ? "on" : ""}" data-${a}="${esc(v)}">${n}</button>`).join("");
+  $("#main").innerHTML = `<div class="box"><div class="cap">국내 지수 · 약 20분 늦음</div><table class="mk">${mkRows(MK_KR)}</table></div>
+    <div class="box"><div class="cap">미국 지수 · 환율</div><table class="mk">${mkRows(MK_US)}</table></div>
+    <div class="box"><div class="chips">${btn(CH_BTN, CH_SYM, "s")}</div><div class="chips">${btn(IV_BTN, CH_IV, "i")}</div>
+      <div id="chtt" class="chtt"></div><canvas id="cv"></canvas></div>
+    <div class="links"><a href="https://finance.naver.com/sise/" target="_blank" rel="noopener noreferrer">투자자 매매동향</a><a href="https://kr.investing.com/indices/korea-200-futures" target="_blank" rel="noopener noreferrer">야간선물 (인베스팅)</a><a href="https://esignal.co.kr/kospi200-futures-night/" target="_blank" rel="noopener noreferrer">야간선물 (사상최강)</a></div>
+    <div class="note">야후 무료 시세 · PC가 꺼져 있어도 보여요 · 참고용이며 투자 권유가 아닙니다.</div>`;
+  document.querySelectorAll(".chip[data-s]").forEach(b => b.addEventListener("click", () => { CH_SYM = b.dataset.s; renderMk(); loadChart(false); }));
+  document.querySelectorAll(".chip[data-i]").forEach(b => b.addEventListener("click", () => { CH_IV = b.dataset.i; renderMk(); loadChart(false); }));
+  drawChart();
+}
+function ma(c, n, i){ if(i < n - 1) return null; let s = 0; for(let k = i - n + 1; k <= i; k++) s += c[k]; return s / n; }
+function drawChart(){
+  const cv = $("#cv"); if(!cv) return;
+  const d = CHART && CHART.sym === CH_SYM && CHART.iv === CH_IV ? CHART : null;
+  const name = (CH_BTN.find(x => x[1] === CH_SYM) || [CH_SYM])[0];
+  const W = cv.clientWidth || 340, H = 260, R = window.devicePixelRatio || 1;
+  cv.width = W * R; cv.height = H * R; cv.style.height = H + "px";
+  const g = cv.getContext("2d"); g.scale(R, R); g.fillStyle = "#fffaf2"; g.fillRect(0, 0, W, H);
+  if(!d || !d.bars || !d.bars.length){ $("#chtt").textContent = name + " · 불러오는 중…"; return; }
+  const all = d.bars, C = all.map(b => b[4]);
+  const from = Math.max(0, all.length - 160), bars = all.slice(from);
+  const m5 = bars.map((_, i) => ma(C, 5, from + i)), m20 = bars.map((_, i) => ma(C, 20, from + i));
+  let lo = Infinity, hi = -Infinity;
+  bars.forEach((b, i) => { lo = Math.min(lo, b[3], m5[i] ?? lo, m20[i] ?? lo); hi = Math.max(hi, b[2], m5[i] ?? hi, m20[i] ?? hi); });
+  if(hi === lo){ hi += 1; lo -= 1; }
+  const L = 4, RT = 58, T = 8, B = 22, pw = W - L - RT, ph = H - T - B, step = pw / bars.length;
+  const y = v => T + (hi - v) / (hi - lo) * ph;
+  g.strokeStyle = "#eadfcc"; g.lineWidth = 1; g.fillStyle = "#8a7a66"; g.font = "10px sans-serif";
+  for(let k = 0; k <= 4; k++){ const v = lo + (hi - lo) * k / 4, yy = y(v); g.beginPath(); g.moveTo(L, yy); g.lineTo(L + pw, yy); g.stroke(); g.fillText(num(v, 2), L + pw + 4, yy + 3); }
+  bars.forEach((b, i) => {
+    const x = L + i * step + step / 2, up = b[4] >= b[1];
+    g.strokeStyle = g.fillStyle = up ? "#C83C3C" : "#2F5FB3";
+    g.beginPath(); g.moveTo(x, y(b[2])); g.lineTo(x, y(b[3])); g.stroke();
+    const top = y(Math.max(b[1], b[4])), bh = Math.max(1, Math.abs(y(b[1]) - y(b[4])));
+    g.fillRect(x - Math.max(1, step * 0.35), top, Math.max(1, step * 0.7), bh);
+  });
+  const line = (arr, col) => { g.strokeStyle = col; g.lineWidth = 1.3; g.beginPath(); let st = false; arr.forEach((v, i) => { if(v == null) return; const x = L + i * step + step / 2; st ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); st = true; }); g.stroke(); };
+  line(m5, "#8E44AD"); line(m20, "#E67E22");
+  const last = bars[bars.length - 1][4], prev = d.iv === "5m" ? d.prev : (bars.length > 1 ? bars[bars.length - 2][4] : null);
+  const up = prev == null || last >= prev, ly = y(last);
+  g.fillStyle = up ? "#C83C3C" : "#2F5FB3"; g.fillRect(L + pw + 1, ly - 8, RT - 2, 16); g.fillStyle = "#fff"; g.fillText(num(last, 2), L + pw + 4, ly + 4);
+  g.fillStyle = "#8a7a66";
+  const f = t => { const z = new Date(t * 1000); return d.iv === "5m" ? `${String(z.getHours()).padStart(2,"0")}:${String(z.getMinutes()).padStart(2,"0")}` : d.iv === "1mo" ? `${z.getFullYear()}/${z.getMonth()+1}` : `${z.getMonth()+1}/${z.getDate()}`; };
+  [0, Math.floor(bars.length / 2), bars.length - 1].forEach((i, k) => { const t = f(bars[i][0]); const w = g.measureText(t).width; g.fillText(t, Math.min(L + pw - w, Math.max(L, L + i * step - (k ? w / 2 : 0))), H - 6); });
+  const dv = prev == null ? null : last - prev, dp = prev ? (last / prev - 1) * 100 : null;
+  $("#chtt").innerHTML = `<b>${esc(name)}</b> <span class="${cls(dv)}">${num(last, 2)} ${dv == null ? "" : (dv >= 0 ? "+" : "") + num(dv, 2) + " " + (dp >= 0 ? "+" : "") + num(dp, 2) + "%"}</span> <span class="ma5">이평 5</span>·<span class="ma20">20</span>`;
+}
+
+// ───── 테마 시세 (PC 키움 → 폰. PC가 꺼져 있으면 무료 시세로 대신) ─────
+function themeStale(){ return !THEME || !THEME.at || Date.now() - Date.parse(THEME.at) > 5 * 60 * 1000; }
+function useDelayed(){ return THEME_SRC === "yahoo" || (THEME_SRC === "auto" && themeStale()); }
+function renderTh(){
+  if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("테마 시세는 비밀번호가 필요해요"); hookKey(); return; }
+  if(!THEME || !Array.isArray(THEME.themes)){ $("#main").innerHTML = `<div class="box"><div class="empty">${THEME === null ? "불러오는 중…" : "아직 PC에서 테마 시세를 보낸 적이 없어요. PC 정욱봇을 켜고 테마 시세 화면을 한 번 열어 주세요."}</div></div>`; return; }
+  const delayed = useDelayed(), stale = themeStale(), at = Date.parse(THEME.at) / 1000;
+  const phase = { pre: "넥스트 프리마켓", krx: "정규장", after: "넥스트 애프터마켓", off: "장 마감" }[THEME.phase] || "";
+  const head = delayed
+    ? `<b class="src y">무료 시세 · 약 20분 늦음</b> ${stale ? `키움 시세가 들어오지 않는 중 (마지막 ${hm(at)})` : ""}`
+    : `<b class="src k">키움 시세 · ${ago(at)}</b> ${esc(phase)}${stale ? " · 오래된 시세예요" : ""}`;
+  const cards = THEME.themes.map(t => {
+    const items = (t.items || []).map(it => {
+      const q = delayed ? KRQ[it.code] : it;
+      return { name: it.name, code: it.code, gray: !delayed && it.src === "KRX" && THEME.src === "NXT", px: q ? q.px : null, rt: q ? q.rt : null, amt: q ? q.amt : null };
+    }).sort((a, b) => (b.rt ?? -999) - (a.rt ?? -999));
+    const rts = items.map(i => i.rt).filter(v => v != null);
+    const avg = rts.length ? rts.reduce((a, b) => a + b, 0) / rts.length : null;
+    return { name: t.name, items, avg };
+  }).sort((a, b) => (b.avg ?? -999) - (a.avg ?? -999));
+  let h = `<div class="bar"><div class="base">${head}</div><button type="button" id="tsrc">${delayed ? "키움 마지막 시세" : "무료 시세"} ⇄</button></div>`;
+  for(const c of cards){
+    h += `<div class="box"><div class="sec-h"><b>${esc(c.name)}</b> 평균 <span class="${cls(c.avg)}">${pct(c.avg)}</span></div><table class="th"><tr><th>종목</th><th>현재가</th><th>등락률</th><th>거래대금(억)</th></tr>`;
+    for(const i of c.items) h += `<tr class="${i.gray ? "gray" : ""}"><td>${esc(i.name)}</td><td class="r">${num(i.px)}</td><td class="r ${i.gray ? "" : cls(i.rt)}">${i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</td><td class="r">${i.amt == null ? "-" : num(i.amt / 100, 0)}</td></tr>`;
+    h += "</table></div>";
+  }
+  h += `<div class="note">${delayed ? "무료 시세의 거래대금은 가격×거래량으로 어림한 값이에요. " : "회색 = 넥스트 거래 안 되는 종목. "}참고용이며 투자 권유가 아닙니다.</div>`;
+  $("#main").innerHTML = h;
+  $("#tsrc").addEventListener("click", () => { THEME_SRC = delayed ? "kiwoom" : "yahoo"; renderTh(); if(!delayed) loadKrq(false); });
+}
+
+// ───── 미국 섹터별 ─────
+function renderSec(){
   const key = SORT === "kr" ? kr : nx;
-  const list = d.sectors.slice().sort((a, b) => (sortVal(b, key) ?? -999) - (sortVal(a, key) ?? -999));
-  const any = list.find(s => s.quote && s.quote.ok && s.quote.close_time) || {};
-  const closeDay = any.quote ? any.quote.close_time.slice(0, 5) : "";
-  let h = `<div class="bar"><div class="base">기준: ${esc(d.base_day)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
+  const groups = [...new Set(CFG.sectors.map(s => s.g).filter(Boolean))];
+  const list = CFG.sectors.filter(s => !GROUP || s.g === GROUP).sort((a, b) => (sortVal(b, key) ?? -999) - (sortVal(a, key) ?? -999));
+  const any = list.map(s => SECQ[s.etf]).find(q => q && q.ok && q.close_time);
+  const closeDay = any ? any.close_time.slice(0, 5) : "";
+  let h = `<div class="chips">${[["", "전체 섹터"], ...groups.map(g => [g, g])].map(([v, n]) => `<button type="button" class="chip ${v === GROUP ? "on" : ""}" data-g="${esc(v)}">${esc(n)}</button>`).join("")}</div>
+    <div class="bar"><div class="base">기준: ${esc(BASEDAY)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
     <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>`;
   h += `<div class="box"><div class="cap">섹터 순위 · ${SORT === "kr" ? "한국마감대비" : "넥스트마감대비"} 많이 오른 순 (누르면 그 섹터 기사로 이동)</div>`;
   list.forEach((s, i) => {
     const v = sortVal(s, key), c = cls(v);
     const regTxt = (kr(s) == null || nx(s) == null) && reg(s) != null ? ` · 직전 정규장 대비 <span class="${i === 0 ? "" : cls(reg(s))}">${pct(reg(s))}</span>` : "";
     h += `<button type="button" class="rank ${c} ${i === 0 ? "top" : ""}" data-i="${i}">
-      <div class="l1"><span>${i+1}위 ${esc(s.name)} <span class="etf">${esc(s.etf)}</span></span></div>
+      <div class="l1"><span>${i+1}위 [${esc(s.g)}] ${esc(s.name)} <span class="etf">${esc(s.etf)}</span></span></div>
       <div class="l2">한국마감대비 <span class="${i === 0 ? "" : cls(kr(s))}">${pct(kr(s))}</span> / 넥스트마감대비 <span class="${i === 0 ? "" : cls(nx(s))}">${pct(nx(s))}</span>${regTxt} · 국내 참고: ${esc(s.theme)}</div>
     </button>`;
   });
   h += "</div>";
   list.forEach((s, i) => {
     h += `<div class="box" id="s${i}"><div class="sec-h"><b class="${cls(sortVal(s, key))}">${i+1}위 ${esc(s.name)}</b>
-      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${newsList(s.news)}</div>`;
+      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${newsList(SECN[s.etf])}</div>`;
   });
   h += '<div class="note">참고용이며 투자 권유가 아닙니다.</div>';
   $("#main").innerHTML = h;
   $("#sort").addEventListener("click", () => { SORT = SORT === "kr" ? "nx" : "kr"; render(); });
+  document.querySelectorAll(".chip[data-g]").forEach(b => b.addEventListener("click", () => { GROUP = b.dataset.g; render(); }));
   document.querySelectorAll(".rank").forEach(b => b.addEventListener("click", () => {
     const el = document.getElementById("s" + b.dataset.i);
     if(el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - $("header").offsetHeight - 6, behavior: "smooth" });
   }));
+  hookLinks();
 }
 
+// ───── 키워드 탭 (+ 키워드 추가 / － 삭제) ─────
 let FIND = "";
+function kwTools(k){
+  const canDel = !(CFG.tabs || []).includes(k);
+  return `<div class="kwt"><div class="qrow"><input id="kwin" placeholder="새 키워드" enterkeyhint="done" autocomplete="off"><button type="button" id="kwadd">+ 키워드 추가</button>${canDel ? `<button type="button" id="kwdel" class="del">－ 키워드 삭제</button>` : ""}</div><div id="kwmsg" class="qmsg"></div></div>`;
+}
+async function saveKw(list, msg){
+  const m = $("#kwmsg");
+  if(!KEY()){ m.textContent = "키워드를 바꾸려면 먼저 비밀번호가 필요해요 (테마 시세 탭에서 넣기)"; m.classList.add("err"); return; }
+  try{
+    const r = await fetch(LIVE_URL + "/priv/keywords", { method: "POST", cache: "no-store", headers: { "X-Key": KEY(), "Content-Type": "application/json" }, body: JSON.stringify({ list, updated: new Date().toISOString() }) });
+    if(r.status === 401){ localStorage.removeItem("jw_cal_key"); throw new Error("key"); }
+    if(!r.ok) throw new Error("http");
+    PKW = await r.json(); renderTabs(); render(); load(false, true);
+    const mm = $("#kwmsg"); if(mm){ mm.classList.remove("err"); mm.textContent = msg; }
+  }catch(e){ m.classList.add("err"); m.textContent = e.message === "key" ? "비밀번호가 맞지 않아요" : "저장하지 못했어요. 인터넷 연결을 확인해 주세요."; }
+}
+function hookKwTools(k){
+  const cur = () => { const l = (PKW && Array.isArray(PKW.list) && PKW.list.length) ? PKW.list.slice() : (CFG.tabs || []).slice(); return l; };
+  const add = () => { const v = $("#kwin").value.trim().replace(/\s+/g, " ").slice(0, 60); if(!v) return; const l = cur(); if(l.includes(v)){ $("#kwmsg").textContent = "이미 있는 키워드예요"; return; } l.push(v); VIEW = "kw:" + v; saveKw(l, `✓ '${v}' 추가 (PC에도 반영)`); };
+  $("#kwadd").addEventListener("click", add);
+  $("#kwin").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); add(); } });
+  const del = $("#kwdel");
+  if(del) del.addEventListener("click", () => { if(!confirm(`'${k}' 키워드를 지울까요?`)) return; VIEW = "mk"; saveKw(cur().filter(x => x !== k), `✓ '${k}' 삭제 (PC에도 반영)`); });
+}
 function renderKw(k){
-  const r = keywordNews(k);
-  if(!r){ $("#main").innerHTML = `<div class="box"><div class="cap">${esc(k)}</div><div class="empty">곧 자료가 들어와요</div></div>`; return; }
+  const priv = (CFG.private_tabs || []).includes(k);
+  const r = KWN[k];
+  if(priv && (!KEY() || NEEDKEY)){ $("#main").innerHTML = keyBox(k + "는 비밀번호가 필요해요"); hookKey(); return; }
+  if(priv && PRESETS && !PRESETS[k]){ $("#main").innerHTML = `<div class="box"><div class="empty">PC에서 '${esc(k)}' 검색어를 아직 보내지 않았어요. PC 정욱봇을 한 번 켜 주세요.</div></div>`; return; }
+  if(!r){ $("#main").innerHTML = kwTools(k) + `<div class="box"><div class="cap">${esc(k)}</div><div class="empty">불러오는 중…</div></div>`; hookKwTools(k); return; }
   let news = r.news || [];
-  if(CFG && CFG.ad_pattern && (CFG.ad_filter_tabs || []).includes(k)){
+  if(CFG.ad_pattern && (CFG.ad_filter_tabs || []).includes(k)){
     try{ const re = new RegExp(CFG.ad_pattern); news = news.filter(n => !re.test(n.t)); }catch(e){}
   }
   const groups = groupNews(news);
-  // NEW: 이 탭을 지난번에 봤을 때 없던 기사 (처음 여는 탭은 NEW 없음)
   const sig = groups.map(g => g.main.u).join("|");
   if(!NEWFLAGS[k] || NEWFLAGS[k].sig !== sig){
     const seen = SEEN[k] ? new Set(SEEN[k]) : null;
@@ -151,7 +293,7 @@ function renderKw(k){
     const all = new Set(SEEN[k] || []); news.forEach(n => all.add(n.u));
     SEEN[k] = [...all].slice(-500); localStorage.setItem(SEEN_KEY, JSON.stringify(SEEN));
   }
-  $("#main").innerHTML = `<div class="find"><input id="find" type="search" placeholder="목록에서 찾기" value="${esc(FIND)}" enterkeyhint="search"></div><div id="kwlist"></div>
+  $("#main").innerHTML = kwTools(k) + `<div class="find"><input id="find" type="search" placeholder="목록에서 찾기" value="${esc(FIND)}" enterkeyhint="search"></div><div id="kwlist"></div>
     <div class="note">새 기사는 NEW · 읽은 기사는 회색 · 같은 기사는 "외 N곳"으로 묶음</div>`;
   const draw = () => {
     const flags = NEWFLAGS[k].flags;
@@ -166,88 +308,129 @@ function renderKw(k){
   };
   $("#find").addEventListener("input", e => { FIND = e.target.value; draw(); });
   $("#find").addEventListener("blur", () => { if(renderLater) setTimeout(render, 0); });
+  hookKwTools(k);
   draw();
 }
 
 let renderLater = false;
 function render(){
-  // 찾기 칸에 글자를 치는 중이면 자동 새로고침으로 화면을 바꾸지 않음
-  if(document.activeElement && document.activeElement.id === "find"){ renderLater = true; return; }
+  const ae = document.activeElement;
+  if(ae && ["find", "kwin", "kin"].includes(ae.id)){ renderLater = true; return; }
   renderLater = false;
-  const d = main();
-  if(!okData(d)) { $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
-  if(VIEW === "sec"){ renderSec(d); hookLinks(); } else renderKw(VIEW.slice(3));
+  if(!CFG){ $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
+  const y = window.scrollY;
+  if(VIEW === "mk") renderMk();
+  else if(VIEW === "th") renderTh();
+  else if(VIEW === "sec") renderSec();
+  else renderKw(VIEW.slice(3));
+  window.scrollTo(0, y);
 }
-
 function status(){
-  const d = main();
-  if(!okData(d)) { $("#upd").textContent = "불러오기 실패"; return; }
-  const mins = Math.round((Date.now()/1000 - d.updated_ts)/60);
-  $("#upd").textContent = (d === LIVE ? "실시간 " : "업데이트 ") + d.updated.slice(11) + " (" + (mins < 1 ? "방금" : mins + "분 전") + ")";
+  if(!LAST){ $("#upd").textContent = "불러오는 중…"; return; }
+  const d = new Date(LAST), mins = Math.round((Date.now() - LAST) / 60000);
+  $("#upd").textContent = `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")} (${mins < 1 ? "방금" : mins + "분 전"})`;
 }
-
-// 실시간: 섹터 시세·섹터 기사·키워드 기사를 하나씩 따로 받아 합침 (무료 한도 안에서)
-// 실시간: 시세를 먼저 받아 바로 보여 주고(빠름), 기사는 받아지는 대로 채움
-async function loadLive(manual){
-  const f = manual ? "&fresh=1" : "", t = "&t=" + Date.now();
-  const enc = encodeURIComponent;
-  const val = r => r.status === "fulfilled" ? r.value : null;
-  const prev = (LIVE && okData(LIVE)) ? LIVE : GH;
-  const oldSec = etf => prev && okData(prev) ? prev.sectors.find(x => x.etf === etf) : null;
-  const oldKw = k => prev && okData(prev) ? prev.keywords.find(x => x.k === k) : null;
-  const secNewsP = Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/news?q=" + enc(s.q) + f + t, 20000)));
-  const tabs = TABS();
-  const kwP = Promise.allSettled(tabs.map(async k => {
+// ───── 자료 받기 (지금 보는 탭 위주) ─────
+function stripWhen(q){ const m = String(q).match(/\s*when:(\d+)d\s*/); return { q: String(q).replace(/\s*when:\d+d\s*/g, " ").trim(), when: m && +m[1] >= 7 ? "7d" : m ? "1d" : "7d" }; }
+async function loadKw(k, f){
+  const t = "&t=" + Date.now();
+  const priv = (CFG.private_tabs || []).includes(k);
+  let rs;
+  if(priv){
+    if(!PRESETS) return;
+    const p = PRESETS[k]; if(!p) return;
+    rs = await Promise.allSettled((Array.isArray(p) ? p : [p]).map(x => { const s = stripWhen(x); return getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${s.when}&n=30${f}${t}`, 20000, true); }));
+  } else if((CFG.keywords || []).includes(k)){
     const terms = (CFG.keyword_query && CFG.keyword_query[k]) || [k];
-    const rs = await Promise.allSettled(terms.map(q => getJson(LIVE_URL + "/news?q=" + enc(q) + f + t, 20000)));
-    const seen = new Set(), news = [];
-    for(const r of rs) if(r.status === "fulfilled" && r.value && Array.isArray(r.value.news)) for(const n of r.value.news) if(!seen.has(n.u)){ seen.add(n.u); news.push(n); }
-    news.sort((x, y) => (y.ts || 0) - (x.ts || 0));
-    return { news: news.slice(0, terms.length > 1 ? 60 : (CFG.keyword_limit || 20)) };
-  }));
-  const qs = await Promise.allSettled(CFG.sectors.map(s => getJson(LIVE_URL + "/quote?etf=" + enc(s.etf) + f + t, 20000)));
-  let okQuotes = 0, baseDay = "";
-  const sectors = CFG.sectors.map((s, i) => {
-    let q = val(qs[i]);
-    if(q && q.ok){ okQuotes++; baseDay = baseDay || q.base_day; } else { const g = oldSec(s.etf); q = g ? g.quote : { ok:false }; }
-    return { name: s.name, etf: s.etf, theme: s.theme, quote: q, news: (oldSec(s.etf) || {}).news || [] };
-  });
-  if(!okQuotes) return null;
-  const now = new Date(Date.now() + 9 * 3600 * 1000);
-  const p2 = x => String(x).padStart(2, "0");
-  const d = { source: "live", sectors, keywords: tabs.map(k => ({ k, news: (oldKw(k) || {}).news || [] })), base_day: baseDay,
-    updated: `${now.getUTCFullYear()}-${p2(now.getUTCMonth()+1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}`,
-    updated_ts: Math.floor(Date.now() / 1000) };
+    rs = await Promise.allSettled(terms.map(q => getJson(`${LIVE_URL}/news?q=${enc(q)}${f}${t}`, 20000)));
+  } else {
+    if(!KEY()) return;
+    rs = [await Promise.allSettled([getJson(`${LIVE_URL}/news?q=${enc(k)}&when=7d&n=${CFG.keyword_limit || 20}${f}${t}`, 20000, true)]).then(x => x[0])];
+  }
+  const seen = new Set(), news = [];
+  for(const r of rs) if(r.status === "fulfilled" && r.value && Array.isArray(r.value.news)) for(const n of r.value.news) if(!seen.has(n.u)){ seen.add(n.u); news.push(n); }
+  if(!news.length && rs.every(r => r.status !== "fulfilled")){
+    const g = GH && Array.isArray(GH.keywords) ? GH.keywords.find(x => x.k === k) : null;   // GitHub 예비 자료
+    if(g && !KWN[k]) KWN[k] = { news: g.news, at: Date.now() };
+    return;
+  }
+  news.sort((x, y) => (y.ts || 0) - (x.ts || 0));
+  KWN[k] = { news: news.slice(0, 60), at: Date.now() };
+}
+async function loadSec(f){
+  const t = "&t=" + Date.now();
+  const qs = await Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/quote?etf=${enc(s.etf)}${f}${t}`, 20000)));
+  let ok = 0;
+  CFG.sectors.forEach((s, i) => { const q = val(qs[i]); if(q && q.ok){ SECQ[s.etf] = q; ok++; BASEDAY = q.base_day || BASEDAY; } });
+  if(!ok && GH && Array.isArray(GH.sectors)){ GH.sectors.forEach(s => { if(s.quote && !SECQ[s.etf]) SECQ[s.etf] = s.quote; if(s.news && !SECN[s.etf]) SECN[s.etf] = s.news; }); BASEDAY = BASEDAY || GH.base_day; }
+  if(VIEW === "sec") render();
   // 기사는 뒤에서 채움
-  Promise.all([secNewsP, kwP]).then(([ns, ks]) => {
-    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) d.sectors[i].news = n.news; });
-    ks.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) d.keywords[i].news = n.news; });
-    if(LIVE === d){ const y = window.scrollY; render(); window.scrollTo(0, y); }
+  Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/news?q=${enc(s.q)}${f}${t}`, 20000))).then(ns => {
+    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) SECN[CFG.sectors[i].etf] = n.news.slice(0, CFG.sector_news_limit || 4); });
+    if(VIEW === "sec") render();
   });
-  return d;
+}
+async function loadChart(fresh){
+  const sym = CH_SYM, iv = CH_IV;
+  try{ const d = await getJson(`${LIVE_URL}/chart?sym=${enc(sym)}&iv=${iv}${fresh ? "&fresh=1" : ""}&t=${Date.now()}`, 20000); if(sym === CH_SYM && iv === CH_IV){ CHART = d; drawChart(); } }catch(e){}
+}
+async function loadMk(f){
+  const syms = [...MK_KR, ...MK_US].map(x => x[1]);
+  const rs = await Promise.allSettled(syms.map(s => getJson(`${LIVE_URL}/chart?sym=${enc(s)}&iv=5m${f}&t=${Date.now()}`, 20000)));
+  rs.forEach((r, i) => { const d = val(r); if(d) MK[syms[i]] = d; });
+  if(CH_IV === "5m" && MK[CH_SYM]) CHART = MK[CH_SYM];
+  if(VIEW === "mk") render();
+  if(CH_IV !== "5m") loadChart(!!f);
+}
+async function loadKrq(fresh){
+  if(!THEME || !Array.isArray(THEME.themes)) return;
+  const codes = [...new Set(THEME.themes.flatMap(t => (t.items || []).map(i => i.code)).filter(c => /^[0-9A-Z]{6}$/.test(c)))].sort();
+  const chunks = []; for(let i = 0; i < codes.length; i += 20) chunks.push(codes.slice(i, i + 20));
+  const rs = await Promise.allSettled(chunks.map(c => getJson(`${LIVE_URL}/krq?codes=${c.join(",")}${fresh ? "&fresh=1" : ""}&t=${Date.now()}`, 25000, true)));
+  rs.forEach(r => { const d = val(r); if(d && d.quotes) Object.assign(KRQ, d.quotes); });
+  if(VIEW === "th") render();
+}
+async function loadPriv(){
+  if(!KEY()) return;
+  const [p, k] = await Promise.allSettled([getJson(LIVE_URL + "/priv/presets?t=" + Date.now(), 15000, true), getJson(LIVE_URL + "/priv/keywords?t=" + Date.now(), 15000, true)]);
+  const pv = val(p); PRESETS = pv && pv.presets && typeof pv.presets === "object" ? pv.presets : (p.status === "fulfilled" ? {} : PRESETS);
+  const kv = val(k); if(kv && Array.isArray(kv.list)) PKW = kv;
+}
+async function loadTheme(){
+  try{ THEME = (await getJson(LIVE_URL + "/priv/theme?t=" + Date.now(), 15000, true)) || false; }catch(e){}
+  if(useDelayed()) await loadKrq(false);
 }
 
-async function load(manual){
+async function load(manual, quiet){
   if(busy) return;
   busy = true;
   const btn = $("#re");
-  btn.disabled = true; btn.textContent = "받는 중…";
-  const before = main() ? main().updated_ts : 0;
-  const t = Date.now();
-  const [c, g] = await Promise.allSettled([getJson("config.json?t=" + t, 10000), getJson("data/news.json?t=" + t, 15000)]);
-  if(c.status === "fulfilled" && c.value && Array.isArray(c.value.keywords) && Array.isArray(c.value.sectors)) CFG = c.value;
-  if(g.status === "fulfilled" && okData(g.value)) GH = g.value;
-  if(CFG){ const l = await loadLive(manual); if(l) LIVE = l; }
-  if(VIEW !== "sec" && CFG && !TABS().includes(VIEW.slice(3))) VIEW = "sec";
-  renderTabs(); render(); status();
-  if(manual){
-    const d = main();
-    btn.textContent = !okData(d) ? "실패" : d.updated_ts !== before ? "새 자료 ✓" : "최신 그대로";
+  if(!quiet){ btn.disabled = true; btn.textContent = "받는 중…"; }
+  const f = manual ? "&fresh=1" : "";
+  try{
+    if(!CFG || manual || !quiet){
+      const [c, g] = await Promise.allSettled([getJson("config.json?t=" + Date.now(), 10000), getJson("data/news.json?t=" + Date.now(), 15000)]);
+      if(val(c) && Array.isArray(c.value.sectors)) CFG = c.value;
+      if(val(g)) GH = g.value;
+    }
+    if(CFG){
+      if(KEY() && (!PKW || manual || !quiet)) await loadPriv();
+      if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "mk";
+      renderTabs(); render();
+      if(VIEW === "mk") await loadMk(f);
+      else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
+      else if(VIEW === "sec") await loadSec(f);
+      else await loadKw(VIEW.slice(3), f);
+      LAST = Date.now();
+    }
+  }catch(e){}
+  render(); status();
+  if(!quiet){
+    btn.textContent = CFG ? "새 자료 ✓" : "실패";
+    setTimeout(() => { btn.textContent = "새로 받기"; btn.disabled = false; }, manual ? 1000 : 0);
   }
-  setTimeout(() => { btn.textContent = "새로 받기"; btn.disabled = false; }, manual ? 1200 : 0);
   busy = false;
 }
-
 // ───── 일정 빠른 입력 (캘린더와 같은 방식, PC와 연동) ─────
 function p2d(n){ return String(n).padStart(2, "0"); }
 function ymdOf(d){ return d.getFullYear() + "-" + p2d(d.getMonth()+1) + "-" + p2d(d.getDate()); }
@@ -292,8 +475,11 @@ $("#qaddb").addEventListener("click", quickAdd);
 $("#qadd").addEventListener("keydown", ev => { if(ev.key === "Enter"){ ev.preventDefault(); quickAdd(); } });
 
 $("#re").addEventListener("click", () => load(true));
-document.addEventListener("visibilitychange", () => { if(!document.hidden) load(false); });
-setInterval(() => load(false), 2 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if(!document.hidden) load(false, true); });
+setInterval(() => { if(!document.hidden) load(false, true); }, 2 * 60 * 1000);
+// 테마 시세는 1분마다
+setInterval(() => { if(!document.hidden && VIEW === "th" && KEY() && !busy) loadTheme().then(() => { LAST = Date.now(); render(); status(); }); }, 60 * 1000);
+window.addEventListener("resize", () => { if(VIEW === "mk") drawChart(); });
 setInterval(status, 30 * 1000);
 load(false);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});

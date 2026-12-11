@@ -279,6 +279,69 @@ async function calHandle(request, env) {
   return new Response(JSON.stringify({ events: list, server_time: new Date().toISOString() }), { headers: h });
 }
 
+
+// ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
+const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
+const CHART_RANGES = { "5m": "1d", "1d": "6mo", "1wk": "2y", "1mo": "10y" };
+async function chartData(sym, iv) {
+  const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${CHART_RANGES[iv]}&interval=${iv}`, "json");
+  const res = js.chart.result[0], q = res.indicators.quote[0] || {}, ts = res.timestamp || [], m = res.meta || {};
+  const O = q.open || [], H = q.high || [], L = q.low || [], C = q.close || [];
+  const bars = [];
+  for (let i = 0; i < ts.length; i++) if (C[i] != null && O[i] != null) bars.push([ts[i], O[i], H[i] ?? Math.max(O[i], C[i]), L[i] ?? Math.min(O[i], C[i]), C[i]]);
+  return { sym, iv, price: m.regularMarketPrice ?? null, prev: m.chartPreviousClose ?? null, at: m.regularMarketTime ?? null, bars: bars.slice(-400) };
+}
+
+// ───────── 비밀번호로 잠긴 개인 자료 (PC 정욱봇이 올리고 폰이 읽음) ─────────
+// theme: 키움 테마 시세판 / presets: 시가배팅 검색어 / keywords: 뉴스 키워드 목록
+const PRIV_NAMES = ["theme", "presets", "keywords"];
+async function privHandle(request, env, name) {
+  const h = headers({ "Cache-Control": "no-store" });
+  if (!env.CAL || !env.CAL_KEY) return new Response(JSON.stringify({ error: "setup" }), { status: 503, headers: h });
+  const ip = request.headers.get("CF-Connecting-IP") || "?";
+  if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: h });
+  if (!(await keyOk(request, env))) { noteFail(ip); await new Promise(r => setTimeout(r, 800)); return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: h }); }
+  FAILS.delete(ip);
+  if (!PRIV_NAMES.includes(name)) return new Response(JSON.stringify({ error: "name" }), { status: 404, headers: h });
+  const kvKey = "priv:" + name;
+  if (request.method === "POST") {
+    const text = await request.text();
+    if (text.length > 500000) return new Response(JSON.stringify({ error: "big" }), { status: 413, headers: h });
+    let body; try { body = JSON.parse(text); } catch (e) { return new Response(JSON.stringify({ error: "json" }), { status: 400, headers: h }); }
+    if (!body || typeof body !== "object") return new Response(JSON.stringify({ error: "json" }), { status: 400, headers: h });
+    // keywords 는 양쪽(PC·폰)에서 바꿀 수 있어서, updated 가 더 늦은 쪽만 저장
+    if (name === "keywords") {
+      const cur = JSON.parse((await env.CAL.get(kvKey)) || "null");
+      if (cur && Date.parse(cur.updated || 0) >= Date.parse(body.updated || 0)) return new Response(JSON.stringify(cur), { headers: h });
+      if (!Array.isArray(body.list)) return new Response(JSON.stringify({ error: "json" }), { status: 400, headers: h });
+      body = { list: body.list.slice(0, 60).map(x => String(x).slice(0, 60)), updated: new Date(Date.parse(body.updated) || Date.now()).toISOString() };
+    }
+    body.saved_at = new Date().toISOString();
+    await env.CAL.put(kvKey, JSON.stringify(body));
+    return new Response(JSON.stringify(body), { headers: h });
+  }
+  return new Response((await env.CAL.get(kvKey)) || "null", { headers: h });
+}
+
+// ───────── PC가 꺼져 있을 때 테마 종목 시세 (야후 무료, 약 20분 늦음) ─────────
+// 종목 목록은 PC가 마지막으로 보낸 테마 시세판에서 가져옴. 키움 키는 여기 없음.
+const SFX = new Map();
+async function krQuote(code) {
+  const tries = SFX.has(code) ? [SFX.get(code)] : [".KS", ".KQ"];
+  for (const sfx of tries) {
+    try {
+      const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${code}${sfx}?range=1d&interval=1d`, "json", 1, 8000);
+      const m = js.chart.result[0].meta || {};
+      if (typeof m.regularMarketPrice !== "number") continue;
+      SFX.set(code, sfx);
+      const prev = m.chartPreviousClose ?? m.previousClose;
+      const px = m.regularMarketPrice, vol = m.regularMarketVolume || 0;
+      return { px, rt: prev ? (px / prev - 1) * 100 : null, amt: Math.round(px * vol / 1e6), at: m.regularMarketTime || null };
+    } catch (e) { }
+  }
+  return null;
+}
+
 function headers(extra) {
   return Object.assign({
     "Content-Type": "application/json; charset=utf-8",
@@ -311,6 +374,10 @@ export default {
       try { return await calHandle(request, env); }
       catch (e) { return new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: headers() }); }
     }
+    if (url.pathname.startsWith("/priv/") && request.method === "POST") {
+      try { return await privHandle(request, env, url.pathname.slice(6)); }
+      catch (e) { return new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: headers() }); }
+    }
     if (request.method !== "GET") return new Response("not found", { status: 404 });
     const fresh = url.searchParams.get("fresh") === "1";
     const reply = ([body, x]) => new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": x }) });
@@ -326,6 +393,36 @@ export default {
           q.built_ts = Math.floor(Date.now() / 1000);
           return q;
         }));
+      }
+      if (url.pathname === "/chart") {
+        const sym = url.searchParams.get("sym") || "", iv = url.searchParams.get("iv") || "5m";
+        if (!CHART_SYMS.includes(sym) || !CHART_RANGES[iv]) return new Response("unknown", { status: 400, headers: headers() });
+        return reply(await cached(ctx, url.origin + "/chart/" + encodeURIComponent(sym) + "/" + iv, 60, fresh, () => chartData(sym, iv)));
+      }
+      if (url.pathname.startsWith("/priv/")) return await privHandle(request, env, url.pathname.slice(6));
+      if (url.pathname === "/krq") {
+        // 비밀번호가 맞을 때만 (6자리 종목코드, 한 번에 20개까지)
+        const ip = request.headers.get("CF-Connecting-IP") || "?";
+        if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: headers() });
+        if (!env.CAL_KEY || !(await keyOk(request, env))) { noteFail(ip); return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: headers() }); }
+        const codes = [...new Set((url.searchParams.get("codes") || "").split(",").filter(c => /^[0-9A-Z]{6}$/.test(c)))].slice(0, 20).sort();
+        if (!codes.length) return new Response("empty", { status: 400, headers: headers() });
+        return reply(await cached(ctx, url.origin + "/krq/" + codes.join(","), 60, fresh, async () => {
+          const rs = await Promise.all(codes.map(krQuote));
+          const quotes = {}; codes.forEach((c, i) => { if (rs[i]) quotes[c] = rs[i]; });
+          return { quotes, built_ts: Math.floor(Date.now() / 1000) };
+        }));
+      }
+      if (url.pathname === "/news" && request.headers.get("X-Key")) {
+        // 비밀번호가 맞으면 아무 검색어나 (정욱님이 추가한 키워드, 시가배팅 검색어)
+        const ip = request.headers.get("CF-Connecting-IP") || "?";
+        if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: headers() });
+        if (!env.CAL_KEY || !(await keyOk(request, env))) { noteFail(ip); return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: headers() }); }
+        const q = (url.searchParams.get("q") || "").slice(0, 400).trim();
+        const when = url.searchParams.get("when") === "7d" ? "7d" : "1d";
+        const n = Math.min(60, Math.max(1, parseInt(url.searchParams.get("n") || "30") || 30));
+        if (!q) return new Response("empty", { status: 400, headers: headers() });
+        return reply(await cached(ctx, url.origin + "/pnews/" + when + "/" + n + "/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
       }
       if (url.pathname === "/news") {
         const cfg = await loadConfig();

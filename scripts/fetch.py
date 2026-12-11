@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "..", "config.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
 SECTORS = CFG["sectors"]
-KEYWORDS = CFG.get("tabs") or CFG["keywords"]
+KEYWORDS = [k for k in (CFG.get("tabs") or CFG["keywords"]) if k != "미국 섹터별" and k not in CFG.get("private_tabs", [])]
 AD_RE = re.compile(CFG["ad_pattern"]) if CFG.get("ad_pattern") else None
 
 
@@ -169,7 +169,7 @@ def main():
     for s in SECTORS:
         q = sector_quote(s["etf"], base_day)
         news = google_news(s["q"], CFG.get("sector_news_limit", 6), "1d")
-        sectors.append({"name": s["name"], "etf": s["etf"], "theme": s["theme"], "quote": q, "news": news})
+        sectors.append({"g": s.get("g", ""), "name": s["name"], "etf": s["etf"], "theme": s["theme"], "quote": q, "news": news})
         time.sleep(0.5)
 
     def rank_key(x):
