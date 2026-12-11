@@ -144,6 +144,7 @@ function renderMk(){
   document.querySelectorAll(".chip[data-i]").forEach(b => b.addEventListener("click", () => { CH_IV = b.dataset.i; renderMk(); loadChart(false); }));
   drawChart();
 }
+const MA_SET = [[5, "#8E44AD"], [10, "#16A085"], [20, "#E67E22"], [60, "#B7950B"], [120, "#7F8C8D"]];
 function ma(c, n, i){ if(i < n - 1) return null; let s = 0; for(let k = i - n + 1; k <= i; k++) s += c[k]; return s / n; }
 function drawChart(){
   const cv = $("#cv"); if(!cv) return;
@@ -155,9 +156,10 @@ function drawChart(){
   if(!d || !d.bars || !d.bars.length){ $("#chtt").textContent = name + " · 불러오는 중…"; return; }
   const all = d.bars, C = all.map(b => b[4]);
   const from = Math.max(0, all.length - 160), bars = all.slice(from);
-  const m5 = bars.map((_, i) => ma(C, 5, from + i)), m20 = bars.map((_, i) => ma(C, 20, from + i));
+  // 이동평균 5·10·20·60·120 (PC와 같음)
+  const MAS = MA_SET.map(([n, col]) => [n, col, bars.map((_, i) => ma(C, n, from + i))]);
   let lo = Infinity, hi = -Infinity;
-  bars.forEach((b, i) => { lo = Math.min(lo, b[3], m5[i] ?? lo, m20[i] ?? lo); hi = Math.max(hi, b[2], m5[i] ?? hi, m20[i] ?? hi); });
+  bars.forEach((b, i) => { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); MAS.forEach(m => { const v = m[2][i]; if(v != null){ lo = Math.min(lo, v); hi = Math.max(hi, v); } }); });
   if(hi === lo){ hi += 1; lo -= 1; }
   const L = 4, RT = 58, T = 8, B = 22, pw = W - L - RT, ph = H - T - B, step = pw / bars.length;
   const y = v => T + (hi - v) / (hi - lo) * ph;
@@ -171,7 +173,12 @@ function drawChart(){
     g.fillRect(x - Math.max(1, step * 0.35), top, Math.max(1, step * 0.7), bh);
   });
   const line = (arr, col) => { g.strokeStyle = col; g.lineWidth = 1.3; g.beginPath(); let st = false; arr.forEach((v, i) => { if(v == null) return; const x = L + i * step + step / 2; st ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); st = true; }); g.stroke(); };
-  line(m5, "#8E44AD"); line(m20, "#E67E22");
+  MAS.forEach(m => line(m[2], m[1]));
+  g.font = "10.5px sans-serif"; let lx = L + 4;
+  const lw = MAS.reduce((a, [n]) => a + 22 + g.measureText("MA" + n).width, 0);
+  g.fillStyle = "rgba(255,250,242,.85)"; g.fillRect(L, T, lw + 4, 14);
+  MAS.forEach(([n, col]) => { const t = "MA" + n; g.fillStyle = col; g.fillRect(lx, T + 4, 10, 3); g.fillText(t, lx + 13, T + 9); lx += 16 + g.measureText(t).width + 6; });
+  g.font = "10px sans-serif";
   const last = bars[bars.length - 1][4], prev = d.iv === "5m" ? d.prev : (bars.length > 1 ? bars[bars.length - 2][4] : null);
   const up = prev == null || last >= prev, ly = y(last);
   g.fillStyle = up ? "#C83C3C" : "#2F5FB3"; g.fillRect(L + pw + 1, ly - 8, RT - 2, 16); g.fillStyle = "#fff"; g.fillText(num(last, 2), L + pw + 4, ly + 4);
@@ -179,7 +186,7 @@ function drawChart(){
   const f = t => { const z = new Date(t * 1000); return d.iv === "5m" ? `${String(z.getHours()).padStart(2,"0")}:${String(z.getMinutes()).padStart(2,"0")}` : d.iv === "1mo" ? `${z.getFullYear()}/${z.getMonth()+1}` : `${z.getMonth()+1}/${z.getDate()}`; };
   [0, Math.floor(bars.length / 2), bars.length - 1].forEach((i, k) => { const t = f(bars[i][0]); const w = g.measureText(t).width; g.fillText(t, Math.min(L + pw - w, Math.max(L, L + i * step - (k ? w / 2 : 0))), H - 6); });
   const dv = prev == null ? null : last - prev, dp = prev ? (last / prev - 1) * 100 : null;
-  $("#chtt").innerHTML = `<b>${esc(name)}</b> <span class="${cls(dv)}">${num(last, 2)} ${dv == null ? "" : (dv >= 0 ? "+" : "") + num(dv, 2) + " " + (dp >= 0 ? "+" : "") + num(dp, 2) + "%"}</span> <span class="ma5">이평 5</span>·<span class="ma20">20</span>`;
+  $("#chtt").innerHTML = `<b>${esc(name)}</b> <span class="${cls(dv)}">${num(last, 2)} ${dv == null ? "" : (dv >= 0 ? "+" : "") + num(dv, 2) + " " + (dp >= 0 ? "+" : "") + num(dp, 2) + "%"}</span> 이평 ${MA_SET.map(([n, col]) => `<span style="color:${col}">${n}</span>`).join("·")}`;
 }
 
 // ───── 테마 시세 (PC 키움 → 폰. PC가 꺼져 있으면 무료 시세로 대신) ─────

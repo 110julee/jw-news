@@ -282,7 +282,7 @@ async function calHandle(request, env) {
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
-const CHART_RANGES = { "5m": "1d", "1d": "6mo", "1wk": "2y", "1mo": "10y" };
+const CHART_RANGES = { "5m": "1d", "1d": "2y", "1wk": "10y", "1mo": "max" };
 async function chartData(sym, iv) {
   const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${CHART_RANGES[iv]}&interval=${iv}`, "json");
   const res = js.chart.result[0], q = res.indicators.quote[0] || {}, ts = res.timestamp || [], m = res.meta || {};
