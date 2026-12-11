@@ -137,12 +137,56 @@ function renderMk(){
   $("#main").innerHTML = `<div class="box"><div class="cap">국내 지수 · 약 20분 늦음</div><table class="mk">${mkRows(MK_KR)}</table></div>
     <div class="box"><div class="cap">미국 지수 · 환율</div><table class="mk">${mkRows(MK_US)}</table></div>
     <div class="box"><div class="chips">${btn(CH_BTN, CH_SYM, "s")}</div><div class="chips">${btn(IV_BTN, CH_IV, "i")}</div>
-      <div id="chtt" class="chtt"></div><canvas id="cv"></canvas></div>
+      <div class="chrow"><div id="chtt" class="chtt"></div><div class="zm"><button type="button" class="chip" id="zin">+</button><button type="button" class="chip" id="zout">−</button><button type="button" class="chip" id="zall">전체</button></div></div><canvas id="cv"></canvas><div class="note cvn">두 손가락으로 벌리면 확대 · 옆으로 밀면 이동</div></div>
     <div class="links"><a href="https://finance.naver.com/sise/" target="_blank" rel="noopener noreferrer">투자자 매매동향</a><a href="https://kr.investing.com/indices/korea-200-futures" target="_blank" rel="noopener noreferrer">야간선물 (인베스팅)</a><a href="https://esignal.co.kr/kospi200-futures-night/" target="_blank" rel="noopener noreferrer">야간선물 (사상최강)</a></div>
     <div class="note">야후 무료 시세 · PC가 꺼져 있어도 보여요 · 참고용이며 투자 권유가 아닙니다.</div>`;
-  document.querySelectorAll(".chip[data-s]").forEach(b => b.addEventListener("click", () => { CH_SYM = b.dataset.s; renderMk(); loadChart(false); }));
-  document.querySelectorAll(".chip[data-i]").forEach(b => b.addEventListener("click", () => { CH_IV = b.dataset.i; renderMk(); loadChart(false); }));
+  document.querySelectorAll(".chip[data-s]").forEach(b => b.addEventListener("click", () => { CH_SYM = b.dataset.s; VS = null; renderMk(); loadChart(false); }));
+  document.querySelectorAll(".chip[data-i]").forEach(b => b.addEventListener("click", () => { CH_IV = b.dataset.i; VS = null; renderMk(); loadChart(false); }));
+  $("#zin").addEventListener("click", () => zoom(0.7));
+  $("#zout").addEventListener("click", () => zoom(1 / 0.7));
+  $("#zall").addEventListener("click", () => { const n = chartLen(); if(n) { VS = { n, end: n, len: n }; drawChart(); } });
+  hookChartTouch();
   drawChart();
+}
+// ───── 차트 확대·이동 (PC와 같음: 기본 160개, [전체]=받은 자료 전부) ─────
+let VS = null;   // { n: 보이는 봉 수, end: 마지막 봉 다음 위치 }
+function chartLen(){ const d = CHART && CHART.sym === CH_SYM && CHART.iv === CH_IV ? CHART : null; return d && d.bars ? d.bars.length : 0; }
+function view(len){
+  if(!VS) VS = { n: Math.min(160, len), end: len, len };
+  if(VS.len && VS.len !== len && Math.round(VS.end) >= VS.len) VS.end = len;   // 오른쪽 끝을 보고 있었으면 새 봉 따라가기
+  VS.len = len;
+  VS.n = Math.max(Math.min(10, len), Math.min(len, Math.round(VS.n)));
+  VS.end = Math.max(VS.n, Math.min(len, Math.round(VS.end)));
+  return VS;
+}
+function zoom(f, anchor){
+  const len = chartLen(); if(!len) return;
+  const v = view(len), a = anchor == null ? 1 : anchor;   // a: 0=왼쪽 끝, 1=오른쪽 끝 기준
+  const n2 = v.n * f, left = v.end - v.n + v.n * a;
+  v.end = left + (1 - a) * n2; v.n = n2;
+  view(len); drawChart();
+}
+function hookChartTouch(){
+  const cv = $("#cv"); if(!cv) return;
+  const P = new Map(); let st = null;
+  const info = () => { const ps = [...P.values()]; return ps.length >= 2 ? { x: (ps[0].x + ps[1].x) / 2, d: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) } : { x: ps[0].x, d: 0 }; };
+  const begin = () => { const len = chartLen(); if(!len || !P.size) { st = null; return; } const v = view(len); st = Object.assign({ n: v.n, end: v.end }, info()); };
+  cv.addEventListener("pointerdown", e => { P.set(e.pointerId, { x: e.clientX, y: e.clientY }); cv.setPointerCapture(e.pointerId); begin(); });
+  cv.addEventListener("pointermove", e => {
+    if(!P.has(e.pointerId) || !st) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const len = chartLen(), w = (cv.clientWidth || 340) - 62, now = info();
+    if(now.d && st.d){
+      const n2 = st.n * st.d / now.d, r = cv.getBoundingClientRect(), a = Math.min(1, Math.max(0, (st.x - r.left - 4) / w));
+      const left = st.end - st.n + st.n * a;   // 손가락 가운데 봉을 그대로 두고 확대
+      VS = { len, n: n2, end: left + (1 - a) * n2 + (st.x - now.x) / w * n2 };
+    } else {
+      VS = { len, n: st.n, end: st.end - (now.x - st.x) / w * st.n };
+    }
+    view(len); drawChart();
+  });
+  const up = e => { P.delete(e.pointerId); begin(); };
+  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
 }
 const MA_SET = [[5, "#8E44AD"], [10, "#16A085"], [20, "#E67E22"], [60, "#B7950B"], [120, "#7F8C8D"]];
 function ma(c, n, i){ if(i < n - 1) return null; let s = 0; for(let k = i - n + 1; k <= i; k++) s += c[k]; return s / n; }
@@ -155,7 +199,7 @@ function drawChart(){
   const g = cv.getContext("2d"); g.scale(R, R); g.fillStyle = "#fffaf2"; g.fillRect(0, 0, W, H);
   if(!d || !d.bars || !d.bars.length){ $("#chtt").textContent = name + " · 불러오는 중…"; return; }
   const all = d.bars, C = all.map(b => b[4]);
-  const from = Math.max(0, all.length - 160), bars = all.slice(from);
+  const v = view(all.length), from = v.end - v.n, bars = all.slice(from, v.end);
   // 이동평균 5·10·20·60·120 (PC와 같음)
   const MAS = MA_SET.map(([n, col]) => [n, col, bars.map((_, i) => ma(C, n, from + i))]);
   let lo = Infinity, hi = -Infinity;
