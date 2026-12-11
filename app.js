@@ -3,12 +3,12 @@
 // 공개 자료는 비밀번호 없이, 개인 자료(테마 시세·시가배팅·내 키워드)는 비밀번호가 있어야 받음.
 const LIVE_URL = "https://wispy-bar-1780.wjddnr2298.workers.dev";
 const $ = s => document.querySelector(s);
-let CFG = null, GH = null, VIEW = "mk", SORT = "kr", GROUP = "", busy = false;
+let CFG = null, GH = null, VIEW = "is", SORT = "kr", GROUP = "", busy = false;
 let SECQ = {}, SECN = {}, BASEDAY = "";          // 섹터 시세·기사
 const KWN = {};                                   // 탭별 기사 {news, at}
 let MK = {}, CH_SYM = "^KS11", CH_IV = "5m", CHART = null;
-let THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
-const FIXED = ["시장종합", "테마 시세", "미국 섹터별"];
+let ISSUES = null, THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
+const FIXED = ["핵심 이슈", "시장종합", "테마 시세", "미국 섹터별"];
 
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ago(ts){
@@ -114,9 +114,40 @@ function hookLinks(){
 }
 
 function renderTabs(){
-  const tabs = [["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
+  const tabs = [["is", "핵심 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
+}
+
+// ───── 핵심 이슈 (PC가 계산해서 보낸 결과를 보여 주기만 함) ─────
+function safeU(u){ return /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : ""; }
+function renderIs(){
+  if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("핵심 이슈는 비밀번호가 필요해요"); hookKey(); return; }
+  if(!ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 핵심 이슈를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
+  const at = Date.parse(ISSUES.at) / 1000;
+  let h = `<div class="bar"><div class="base">PC 정욱봇이 정리 · ${hm(at)} (${ago(at)})</div></div>`;
+  const moves = Array.isArray(ISSUES.moves) ? ISSUES.moves : [];
+  h += `<div class="box"><div class="cap">오늘 크게 움직인 것과 이유</div>`;
+  h += moves.length ? "<ul>" + moves.map(m => {
+    const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg);
+    const body = `<span class="tt"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${m.reason && m.reason !== "원인 불명" ? " why" : ""}">${esc(m.reason || "원인 불명")}</span></span>`;
+    return `<li>${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
+  }).join("") + "</ul>" : '<div class="empty">아직 없음</div>';
+  h += "</div>";
+  const picks = Array.isArray(ISSUES.picks) ? ISSUES.picks : [];
+  h += `<div class="box"><div class="cap">볼 만한 뉴스 (장 전 후보)</div>`;
+  h += picks.length ? "<ul>" + picks.map((n, i) => {
+    const u = safeU(n.u), read = READ.has(n.u);
+    const tags = (n.tags || []).map(t => `<span class="tg">${esc(t)}</span>`).join("") + (n.warn || []).map(t => `<span class="tg w">${esc(t)}</span>`).join("");
+    const body = `<span class="tt"><span class="rk">${i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + ago(n.ts) : ""}</span></span>`;
+    return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
+  }).join("") + "</ul>" : '<div class="empty">아직 없음</div>';
+  h += `</div><div class="note">PC에서 기사 제목으로 찾은 이유라 틀릴 수 있어요. 참고용이며 투자 권유가 아닙니다.</div>`;
+  $("#main").innerHTML = h;
+  hookLinks();
+}
+async function loadIssues(){
+  try{ ISSUES = (await getJson(LIVE_URL + "/priv/issues?t=" + Date.now(), 15000, true)) || false; }catch(e){}
 }
 
 // ───── 시장종합 (PC와 같은 종목, 야후 무료) ─────
@@ -370,7 +401,8 @@ function render(){
   renderLater = false;
   if(!CFG){ $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
   const y = window.scrollY;
-  if(VIEW === "mk") renderMk();
+  if(VIEW === "is") renderIs();
+  else if(VIEW === "mk") renderMk();
   else if(VIEW === "th") renderTh();
   else if(VIEW === "sec") renderSec();
   else renderKw(VIEW.slice(3));
@@ -466,9 +498,10 @@ async function load(manual, quiet){
     }
     if(CFG){
       if(KEY() && (!PKW || manual || !quiet)) await loadPriv();
-      if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "mk";
+      if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "is";
       renderTabs(); render();
-      if(VIEW === "mk") await loadMk(f);
+      if(VIEW === "is"){ if(KEY()) await loadIssues(); }
+      else if(VIEW === "mk") await loadMk(f);
       else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
       else if(VIEW === "sec") await loadSec(f);
       else await loadKw(VIEW.slice(3), f);

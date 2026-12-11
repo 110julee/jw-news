@@ -293,8 +293,8 @@ async function chartData(sym, iv) {
 }
 
 // ───────── 비밀번호로 잠긴 개인 자료 (PC 정욱봇이 올리고 폰이 읽음) ─────────
-// theme: 키움 테마 시세판 / presets: 시가배팅 검색어 / keywords: 뉴스 키워드 목록
-const PRIV_NAMES = ["theme", "presets", "keywords"];
+// theme: 키움 테마 시세판 / presets: 시가배팅 검색어 / keywords: 뉴스 키워드 목록 / issues: 핵심 이슈 (PC가 계산)
+const PRIV_NAMES = ["theme", "presets", "keywords", "issues"];
 async function privHandle(request, env, name) {
   const h = headers({ "Cache-Control": "no-store" });
   if (!env.CAL || !env.CAL_KEY) return new Response(JSON.stringify({ error: "setup" }), { status: 503, headers: h });
