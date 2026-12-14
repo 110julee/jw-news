@@ -8,7 +8,8 @@ let SECQ = {}, SECN = {}, BASEDAY = "";          // 섹터 시세·기사
 const KWN = {};                                   // 탭별 기사 {news, at}
 let MK = {}, CH_SYM = "^KS11", CH_IV = "5m", CHART = null;
 let ISSUES = null, THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
-const FIXED = ["핵심 이슈", "시장종합", "테마 시세", "미국 섹터별"];
+const FIXED = ["핵심 이슈", "전날밤 핵심이슈", "당일 이슈", "시장종합", "테마 시세", "미국 섹터별"];
+const BIZ = "상업용 부동산·빌딩 매매";
 
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ago(ts){
@@ -50,7 +51,8 @@ const val = r => r.status === "fulfilled" ? r.value : null;
 // 탭 목록: PC 키워드 목록(비밀번호 저장소) → 없으면 기본(config.json)
 function kwList(){
   let l = (PKW && Array.isArray(PKW.list) && PKW.list.length) ? PKW.list : (CFG ? (CFG.tabs || []) : []);
-  l = l.filter(k => !FIXED.includes(k));
+  // PC와 같게: 시가배팅 탭은 없앰, 상업용 부동산과 빌딩 매매는 한 탭으로
+  l = l.map(k => k === "상업용 부동산" || k === "빌딩 매매" ? BIZ : k).filter(k => !FIXED.includes(k) && !/^시가배팅/.test(k));
   if(!KEY()) l = l.filter(k => !(CFG.private_tabs || []).includes(k));
   return [...new Set(l)];
 }
@@ -121,7 +123,7 @@ function hookLinks(){
 }
 
 function renderTabs(){
-  const tabs = [["is", "핵심 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
+  const tabs = [["is", "전날밤 핵심이슈"], ["td", "당일 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
 }
@@ -137,7 +139,7 @@ function isTradeDay(ts){ const p = kstParts(ts); return p.wd !== 0 && p.wd !== 6
 function newsWin(){
   const now = Math.floor(Date.now() / 1000), p = kstParts(now);
   if(WIN === "24h") return { label: "최근 24시간", from: now - 86400, to: 0 };
-  if(WIN === "night"){ const end = kstAt(p, 0, 8), st = kstAt(p, -1, 20); return now < end ? { label: "밤새 (전날 20:00~08:00)", from: kstAt(p, -2, 20), to: kstAt(p, -1, 8) } : { label: "밤새 (어제 20:00~오늘 08:00)", from: st, to: end }; }
+  if(WIN === "night"){ const end = kstAt(p, 0, 8), st = kstAt(p, -1, 15, 20); return now < end ? { label: "밤새 (전날 15:20~08:00)", from: kstAt(p, -2, 15, 20), to: kstAt(p, -1, 8) } : { label: "밤새 (어제 15:20~오늘 08:00)", from: st, to: end }; }
   if(p.h < 9) return { label: "어제 20:00 이후", from: kstAt(p, -1, 20), to: 0 };
   let k = -1; while(k > -15 && !isTradeDay(kstAt(p, k, 12))) k--;
   const c = kstAt(p, k, 15, 30), q = kstParts(c);
@@ -159,30 +161,43 @@ function whenTxt(ts){
 
 // ───── 핵심 이슈 (PC가 계산해서 보낸 결과를 보여 주기만 함) ─────
 function safeU(u){ return /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : ""; }
-function renderIs(){
-  if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("핵심 이슈는 비밀번호가 필요해요"); hookKey(); return; }
-  if(!ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 핵심 이슈를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
-  const at = Date.parse(ISSUES.at) / 1000, stale = Date.now() / 1000 - at > 20 * 60;
-  const wl = ISSUES.win && ISSUES.win.label ? ISSUES.win.label : "";
-  let h = `<div class="isat ${stale ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}</b>${stale ? "<br>오래된 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : ""}</div>`;
-  const moves = Array.isArray(ISSUES.moves) ? ISSUES.moves : [];
-  h += `<div class="box"><div class="cap">크게 움직인 것과 이유${wl ? " · " + esc(wl) : ""}</div>`;
-  h += moves.length ? "<ul>" + moves.map(m => {
-    const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg);
-    const body = `<span class="tt"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${m.reason && m.reason !== "원인 불명" ? " why" : ""}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`;
-    return `<li>${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
-  }).join("") + "</ul>" : '<div class="empty">아직 없음</div>';
+function issLi(body, u, read){ return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`; }
+// kind: "is" = 전날밤 핵심이슈 (전날 15:20~오늘 08:00), "td" = 당일 이슈 (오늘 08:00~지금)
+function renderIs(kind){
+  const td = kind === "td", name = td ? "당일 이슈" : "전날밤 핵심이슈";
+  if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox(name + "는 비밀번호가 필요해요"); hookKey(); return; }
+  if(!ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 정리를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
+  const now = Math.floor(Date.now() / 1000), p = kstParts(now), h8 = kstAt(p, 0, 8);
+  const S = td ? ISSUES.today : ISSUES;
+  if(td && (!S || !S.win || S.win.from !== h8)){
+    $("#main").innerHTML = `<div class="box"><div class="empty">${now < h8 ? "당일 이슈는 오전 8시부터 모아요." : "오늘 정리가 아직 안 왔어요. PC와 정욱봇이 켜져 있으면 10분쯤마다 새로 정리돼요."}</div></div>`; return;
+  }
+  const at = Date.parse(S.at) / 1000, wl = S.win && S.win.label ? S.win.label : "";
+  const oldSum = !td && S.win && S.win.to && S.win.to < h8 - 60;   // 오늘 아침 것이 아닌 예전 정리
+  const stale = oldSum || (td ? now - at > 25 * 60 : (now < h8 && now - at > 25 * 60));
+  const note = oldSum ? "예전 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요."
+    : td ? (stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "PC가 10분쯤마다 새로 정리해요.")
+    : (now >= h8 ? "오전 8시까지의 최종 정리예요." : stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "오전 8시까지 10분마다 새로 정리돼요.");
+  let h = `<div class="isat ${stale ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}</b><br>${note}</div>`;
+  const moves = Array.isArray(S.moves) ? S.moves : [], heads = Array.isArray(S.heads) ? S.heads : [];
+  const unk = m => !m.reason || String(m.reason).startsWith("원인 불명");
+  const mv = m => {
+    const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg), g = unk(m);
+    return issLi(`<span class="tt ${g ? "unk" : ""}"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${g ? "" : c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${g ? "" : " why"}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`, u, false);
+  };
+  const hd = x => { const u = safeU(x.u); return issLi(`<span class="tt"><span class="tg">${esc(x.label || "헤드라인")}</span><br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, u, READ.has(x.u)); };
+  const items = moves.filter(m => !unk(m)).map(mv).concat(heads.map(hd), moves.filter(unk).map(mv));
+  h += `<div class="box"><div class="cap">${td ? "당일 이슈 · 오늘 크게 움직인 것과 그 이유" : "전날밤 핵심이슈 · 중요한 순"}${wl ? " (" + esc(wl) + ")" : ""}</div>`;
+  h += items.length ? "<ul>" + items.join("") + "</ul>" : `<div class="empty">${td ? "오늘은 크게 움직인 지수·테마·종목이 아직 없어요" : "간밤에는 크게 움직인 것이 없어요"}</div>`;
   h += "</div>";
-  const all = Array.isArray(ISSUES.picks) ? ISSUES.picks : [];
+  const all = Array.isArray(S.picks) ? S.picks : [];
   const pickList = (picks, start) => "<ul>" + picks.map((n, i) => {
-    const u = safeU(n.u), read = READ.has(n.u);
-    const tags = (n.tags || []).map(t => `<span class="tg">${esc(t)}</span>`).join("") + (n.warn || []).map(t => `<span class="tg w">${esc(t)}</span>`).join("");
-    const body = `<span class="tt"><span class="rk">${start + i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + whenTxt(n.ts) : ""}</span></span>`;
-    return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
+    const tags = (n.tags || []).filter(t => t !== "[그 이전 기사]").map(t => `<span class="tg">${esc(t)}</span>`).join("") + (n.warn || []).map(t => `<span class="tg w">${esc(t)}</span>`).join("");
+    return issLi(`<span class="tt"><span class="rk">${start + i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + whenTxt(n.ts) : ""}</span></span>`, safeU(n.u), READ.has(n.u));
   }).join("") + "</ul>";
   const cur = all.filter(n => !n.old), old = all.filter(n => n.old);
-  h += `<div class="box"><div class="cap">볼 만한 뉴스 (장 전 후보)${wl ? " · " + esc(wl) : ""}</div>${cur.length ? pickList(cur, 0) : '<div class="empty">이 기간 기사 없음</div>'}</div>`;
-  if(old.length) h += `<div class="box oldb"><div class="cap">그 이전 기사</div>${pickList(old, cur.length)}</div>`;
+  h += `<div class="box"><div class="cap">${td ? "오늘 볼 만한 뉴스" : "간밤에 나온 볼 만한 뉴스"} · 이유가 많이 겹친 순 (판단은 정욱님이)</div>${cur.length ? pickList(cur, 0) : '<div class="empty">이 시간대에 올라온 눈에 띄는 기사가 아직 없어요</div>'}</div>`;
+  if(old.length) h += `<div class="box oldb"><div class="cap">그 이전 기사 (위 시간대보다 먼저 올라온 것)</div>${pickList(old, cur.length)}</div>`;
   h += `<div class="note">PC에서 기사 제목으로 찾은 이유라 틀릴 수 있어요. 참고용이며 투자 권유가 아닙니다.</div>`;
   $("#main").innerHTML = h;
   hookLinks();
@@ -391,7 +406,7 @@ async function saveKw(list, msg){
   }catch(e){ m.classList.add("err"); m.textContent = e.message === "key" ? "비밀번호가 맞지 않아요" : "저장하지 못했어요. 인터넷 연결을 확인해 주세요."; }
 }
 function hookKwTools(k){
-  const cur = () => { const l = (PKW && Array.isArray(PKW.list) && PKW.list.length) ? PKW.list.slice() : (CFG.tabs || []).slice(); return l; };
+  const cur = () => kwList().slice();
   const add = () => { const v = $("#kwin").value.trim().replace(/\s+/g, " ").slice(0, 60); if(!v) return; const l = cur(); if(l.includes(v)){ $("#kwmsg").textContent = "이미 있는 키워드예요"; return; } l.push(v); VIEW = "kw:" + v; saveKw(l, `✓ '${v}' 추가 (PC에도 반영)`); };
   $("#kwadd").addEventListener("click", add);
   $("#kwin").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); add(); } });
@@ -447,7 +462,7 @@ function render(){
   renderLater = false;
   if(!CFG){ $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
   const y = window.scrollY;
-  if(VIEW === "is") renderIs();
+  if(VIEW === "is" || VIEW === "td") renderIs(VIEW);
   else if(VIEW === "mk") renderMk();
   else if(VIEW === "th") renderTh();
   else if(VIEW === "sec") renderSec();
@@ -524,8 +539,7 @@ async function loadKrq(fresh){
 }
 async function loadPriv(){
   if(!KEY()) return;
-  const [p, k] = await Promise.allSettled([getJson(LIVE_URL + "/priv/presets?t=" + Date.now(), 15000, true), getJson(LIVE_URL + "/priv/keywords?t=" + Date.now(), 15000, true)]);
-  const pv = val(p); PRESETS = pv && pv.presets && typeof pv.presets === "object" ? pv.presets : (p.status === "fulfilled" ? {} : PRESETS);
+  const [k] = await Promise.allSettled([getJson(LIVE_URL + "/priv/keywords?t=" + Date.now(), 15000, true)]);
   const kv = val(k); if(kv && Array.isArray(kv.list)) PKW = kv;
 }
 async function loadTheme(){
@@ -550,7 +564,7 @@ async function load(manual, quiet){
       if(KEY() && (!PKW || manual || !quiet)) await loadPriv();
       if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "is";
       renderTabs(); render();
-      if(VIEW === "is"){ if(KEY()) await loadIssues(); }
+      if(VIEW === "is" || VIEW === "td"){ if(KEY()) await loadIssues(); }
       else if(VIEW === "mk") await loadMk(f);
       else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
       else if(VIEW === "sec") await loadSec(f);
