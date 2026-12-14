@@ -9,7 +9,8 @@ const KWN = {};                                   // 탭별 기사 {news, at}
 let MK = {}, CH_SYM = "^KS11", CH_IV = "5m", CHART = null;
 let ISSUES = null, THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
 const FIXED = ["핵심 이슈", "전날밤 핵심이슈", "당일 이슈", "시장종합", "테마 시세", "미국 섹터별"];
-const BIZ = "상업용 부동산·빌딩 매매";
+const BIZ = "상업용 부동산·빌딩 매매", SGB = "시가배팅 뉴스";   // 시가배팅 뉴스: PC 고정 탭, 검색어는 비밀번호 저장소(/priv/presets)에만
+const isPriv = k => k === SGB || (CFG && (CFG.private_tabs || []).includes(k));
 
 function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function ago(ts){
@@ -124,7 +125,7 @@ function hookLinks(){
 }
 
 function renderTabs(){
-  const tabs = [["is", "전날밤 핵심이슈"], ["td", "당일 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...kwList().map(k => ["kw:" + k, k])];
+  const tabs = [["is", "전날밤 핵심이슈"], ["td", "당일 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...(KEY() ? [["kw:" + SGB, SGB]] : []), ...kwList().map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
 }
@@ -456,7 +457,7 @@ function renderSec(){
 // ───── 키워드 탭 (+ 키워드 추가 / － 삭제) ─────
 let FIND = "";
 function kwTools(k){
-  const canDel = !(CFG.tabs || []).includes(k);
+  const canDel = !(CFG.tabs || []).includes(k) && k !== SGB;
   return `<div class="kwt"><div class="qrow"><input id="kwin" placeholder="새 키워드" enterkeyhint="done" autocomplete="off"><button type="button" id="kwadd">+ 키워드 추가</button>${canDel ? `<button type="button" id="kwdel" class="del">－ 키워드 삭제</button>` : ""}</div><div id="kwmsg" class="qmsg"></div></div>`;
 }
 async function saveKw(list, msg){
@@ -479,7 +480,7 @@ function hookKwTools(k){
   if(del) del.addEventListener("click", () => { if(!confirm(`'${k}' 키워드를 지울까요?`)) return; VIEW = "mk"; saveKw(cur().filter(x => x !== k), `✓ '${k}' 삭제 (PC에도 반영)`); });
 }
 function renderKw(k){
-  const priv = (CFG.private_tabs || []).includes(k);
+  const priv = isPriv(k);
   const r = KWN[k];
   if(priv && (!KEY() || NEEDKEY)){ $("#main").innerHTML = keyBox(k + "는 비밀번호가 필요해요"); hookKey(); return; }
   if(priv && PRESETS && !PRESETS[k]){ $("#main").innerHTML = `<div class="box"><div class="empty">PC에서 '${esc(k)}' 검색어를 아직 보내지 않았어요. PC 정욱봇을 한 번 켜 주세요.</div></div>`; return; }
@@ -543,7 +544,7 @@ function status(){
 function stripWhen(q){ const m = String(q).match(/\s*when:(\d+)d\s*/); return { q: String(q).replace(/\s*when:\d+d\s*/g, " ").trim(), when: m && +m[1] >= 7 ? "7d" : m && +m[1] >= 3 ? "3d" : m ? "1d" : "7d" }; }
 async function loadKw(k, f){
   const t = "&t=" + Date.now();
-  const priv = (CFG.private_tabs || []).includes(k);
+  const priv = isPriv(k);
   let rs;
   if(priv){
     if(!PRESETS) return;
@@ -604,8 +605,9 @@ async function loadKrq(fresh){
 }
 async function loadPriv(){
   if(!KEY()) return;
-  const [k] = await Promise.allSettled([getJson(LIVE_URL + "/priv/keywords?t=" + Date.now(), 15000, true)]);
+  const [k, p] = await Promise.allSettled([getJson(LIVE_URL + "/priv/keywords?t=" + Date.now(), 15000, true), getJson(LIVE_URL + "/priv/presets?t=" + Date.now(), 15000, true)]);
   const kv = val(k); if(kv && Array.isArray(kv.list)) PKW = kv;
+  const pv = val(p); if(p.status === "fulfilled") PRESETS = pv && pv.presets && typeof pv.presets === "object" ? pv.presets : {};
 }
 async function loadTheme(){
   try{ THEME = (await getJson(LIVE_URL + "/priv/theme?t=" + Date.now(), 15000, true)) || false; }catch(e){}
@@ -627,7 +629,7 @@ async function load(manual, quiet){
     }
     if(CFG){
       if(KEY() && (!PKW || manual || !quiet)){ await loadPriv(); RELMAP = null; }
-      if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "is";
+      if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3)) && !(VIEW === "kw:" + SGB && KEY())) VIEW = "is";
       renderTabs(); render();
       if(VIEW === "is" || VIEW === "td"){ if(KEY()){ await loadIssues(); if(VIEW === "is") ensureLocalIssues(manual); } }
       else if(VIEW === "mk") await loadMk(f);
