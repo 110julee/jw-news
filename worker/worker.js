@@ -280,7 +280,7 @@ async function calHandle(request, env) {
 }
 
 
-const WORKER_VER = "2026-12-14 자동배포";
+const WORKER_VER = "2026-12-14 자동배포 2";
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
