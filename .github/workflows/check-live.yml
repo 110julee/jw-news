@@ -1,0 +1,12 @@
+name: check-live (임시)
+on: workflow_dispatch
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          W=https://wispy-bar-1780.wjddnr2298.workers.dev
+          for e in SOXX XLK XLU GLD XLV CIBR; do echo "$e $(curl -s "$W/quote?etf=$e&fresh=1" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d.get("base_day"),(d.get("p1520") or {}).get("chg"),(d.get("p2000") or {}).get("chg"),d.get("reg"))')"; done
+          n=0; for e in $(curl -s https://raw.githubusercontent.com/110julee/jw-news/main/config.json | python3 -c 'import sys,json;print(" ".join(s["etf"] for s in json.load(sys.stdin)["sectors"]))'); do c=$(curl -s "$W/quote?etf=$e&fresh=1" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(1 if (d.get("p1520") or {}).get("chg") is not None else 0)'); n=$((n+c)); done; echo "filled $n/31"
+          echo "yt: $(curl -s $W/yt | head -c 300)"

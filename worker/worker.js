@@ -76,7 +76,7 @@ const r2 = v => Math.round(v * 100) / 100;
 async function sectorQuote(etf, day) {
   let res;
   try {
-    const p1 = kstTs(day, 15, 20) - 40 * 3600, p2x = Math.floor(Date.now() / 1000) + 60;
+    const p1 = kstTs(day, 15, 20) - 5 * 86400, p2x = Math.floor(Date.now() / 1000) + 60;
     const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(etf)}?interval=1m&period1=${p1}&period2=${p2x}&includePrePost=true`, "json");
     res = js.chart.result[0];
   } catch (e) { return { ok: false }; }
@@ -104,7 +104,7 @@ async function sectorQuote(etf, day) {
   for (const [key, b] of [["p1520", b1], ["p2000", b2]]) {
     let x = null;
     for (const bar of bars) { if (bar[0] <= b) x = bar; else break; }
-    if (x && x[0] < b - 24 * 3600) x = null; // 기준 시각 전 24시간 안에 거래가 없으면 못 받음 (PC와 같음)
+    // 나이 제한 없음: 주말·미국 휴장 뒤에도 그 전 마지막 시간외 체결가를 기준으로 (PC와 같음, 12/15 수정)
     if (x) out[key] = { base: r2(x[1]), time: kstStr(x[0]), chg: out.close != null ? r2((out.close / x[1] - 1) * 100) : null };
     else out[key] = null;
   }

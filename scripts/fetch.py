@@ -110,8 +110,7 @@ def sector_quote(etf, base_day):
         out["reg"] = round((out["close"] / out["prev_reg_close"]["base"] - 1) * 100, 2)
     for key, b in (("p1520", b1), ("p2000", b2)):
         x = last_at_or_before(bars, b)
-        if x and x[0] < b - 24 * 3600:
-            x = None  # 기준 시각 전 24시간 안에 거래가 없으면 못 받음 (PC와 같음)
+        # 나이 제한 없음: 주말·휴장 뒤에도 그 전 마지막 체결가 (PC와 같음, 12/15 수정)
         if x and out["close"] is not None:
             out[key] = {"base": round(x[1], 2), "time": kst_str(x[0]),
                         "chg": round((out["close"] / x[1] - 1) * 100, 2)}
