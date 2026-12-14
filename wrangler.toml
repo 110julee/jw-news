@@ -1,0 +1,11 @@
+# Cloudflare Worker 설정 (GitHub에 올리면 Cloudflare가 자동으로 새 코드로 바꿈)
+# 비밀번호(CAL_KEY)는 여기 없음: Cloudflare 안에 따로 저장되어 있고 배포해도 그대로 남음.
+name = "wispy-bar-1780"
+main = "worker/worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# 캘린더·시세 저장소 (기존 것 그대로 연결)
+[[kv_namespaces]]
+binding = "CAL"
+id = "4c41ae86e6b84934802777f9afee5a8c"
