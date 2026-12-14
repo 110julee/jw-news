@@ -177,16 +177,22 @@ function weekView(){
 }
 // 마켓 일정 찾기: 제목·메모·분류에 들어간 일정을 날짜 상관없이 모두 (누르면 그 날로)
 let MSQ = "";
+// 실적 발표는 티커로도 찾기 (PC 관심 종목과 같음)
+const TICK = [["엔비디아","nvda"],["애플","aapl"],["마이크로소프트","msft"],["알파벳","googl"],["구글","googl"],["아마존","amzn"],["메타","meta"],["테슬라","tsla"],
+  ["마이크론","mu"],["브로드컴","avgo"],["tsmc","tsm"],["amd","amd"],["오라클","orcl"],["팔란티어","pltr"],["넷플릭스","nflx"],["삼성전자","005930"]];
 function searchBox(){ return `<div class="msr"><input id="msq" type="search" placeholder="일정 찾기 (예: 마이크론, FOMC, CPI)" value="${esc(MSQ)}" enterkeyhint="search" autocomplete="off"></div><div id="msres"></div>`; }
 function drawSearch(){
   const box = $("#msres"); if(!box) return;
   const q = MSQ.trim().toLowerCase();
   if(!q){ box.innerHTML = ""; return; }
-  const t = ymd(today());
-  const hits = live().filter(e => (e.title + " " + (e.memo || "") + " " + e.category).toLowerCase().includes(q))
-    .sort((a, b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")));
-  box.innerHTML = `<div class="box"><div class="cap"><span>'${esc(MSQ.trim())}' 들어간 일정 ${hits.length}건</span></div>${hits.length ? hits.map(e =>
-    `<div class="up ${(e.end || e.date) < t ? "past" : ""}" data-d="${esc(e.date)}"><span class="d">${esc(md(e.date))}</span><span class="x" style="color:${COLOR[e.category] || "#839192"}">${e.time ? esc(e.time) + " " : ""}${esc(e.title)}</span></div>`).join("") : '<div class="empty">찾는 글자가 들어간 일정이 없어요</div>'}</div>`;
+  const t = ymd(today()), words = q.split(/\s+/).filter(Boolean).map(w => w.replace(/\s/g, ""));
+  const hay = e => { const h = (e.title + " " + (e.memo || "") + " " + e.category + " " + (e.id || "")).toLowerCase(); return (h + " " + TICK.filter(([n]) => h.includes(n)).map(([, k]) => k).join(" ")).replace(/\s/g, ""); };
+  const hits = live().filter(e => { const h = hay(e); return words.every(w => h.includes(w)); });
+  const key = e => e.date + (e.time || "99");
+  const up = hits.filter(e => (e.end || e.date) >= t).sort((a, b) => key(a).localeCompare(key(b)));
+  const past = hits.filter(e => (e.end || e.date) < t).sort((a, b) => key(b).localeCompare(key(a)));
+  const row = (e, old) => `<div class="up ${old ? "past" : ""}" data-d="${esc(e.date)}"><span class="d">${esc(md(e.date))}</span><span class="x" style="color:${COLOR[e.category] || "#839192"}">${e.time ? esc(e.time) + " " : ""}${esc(e.title)}</span></div>`;
+  box.innerHTML = `<div class="box"><div class="cap"><span>'${esc(MSQ.trim())}' 들어간 일정 ${hits.length}건</span></div>${hits.length ? up.map(e => row(e, false)).join("") + (past.length ? '<div class="updiv">지난 일정</div>' + past.map(e => row(e, true)).join("") : "") : '<div class="empty">찾는 글자가 들어간 일정이 없어요</div>'}</div>`;
   box.querySelectorAll("[data-d]").forEach(el => el.addEventListener("click", () => { SEL = parse(el.dataset.d); CUR = new Date(SEL); VIEW = "d"; MSQ = ""; render(); window.scrollTo(0, 0); }));
 }
 function render(){
