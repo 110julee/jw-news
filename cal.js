@@ -4,12 +4,18 @@ const API = "https://wispy-bar-1780.wjddnr2298.workers.dev/cal";
 const CATS = [["계약","#C0392B"],["잔금","#A04000"],["고객 미팅","#2E86C1"],["현장 답사","#229954"],["회사 회의","#5C3E28"],
   ["대출 실행","#1F618D"],["대출 만기","#7D3C98"],["이자 납부","#D68910"],["금리 발표","#17A589"],["세금","#566573"],
   ["블로그","#C6A16B"],["시장 일정","#0E6655"],["기타","#839192"]];
+// 마켓 일정 (PC '마켓 일정' 화면과 같은 분류·색, 보기 전용. PC가 올린 걸 받기만 함)
+const MARKET = document.body.dataset.mode === "market";
+if(MARKET) CATS.splice(0, CATS.length, ["FOMC·금리","#7D3C98"],["미국 지표","#1F618D"],["실적 발표","#C0392B"],["만기일","#D68910"],
+  ["휴장","#566573"],["한국 일정","#229954"],["신규 상장","#16A085"],["기타","#839192"]);
+const MAPI = "https://wispy-bar-1780.wjddnr2298.workers.dev/priv/market";
+let MAT = "";
 const COLOR = Object.fromEntries(CATS);
 const DOW = "일월화수목금토";
 const $ = s => document.querySelector(s);
 // 빈 양식(남에게 주는 캘린더): 서버 연동 없이 이 폰에만 저장
 const LOCAL = document.body.dataset.mode === "local";
-const LS = LOCAL ? { key: "blank_cal_key", ev: "blank_cal_events", pend: "blank_cal_pending" }
+const LS = MARKET ? { key: "jw_cal_key", ev: "jw_market_events", pend: "jw_market_pending" } : LOCAL ? { key: "blank_cal_key", ev: "blank_cal_events", pend: "blank_cal_pending" }
                  : { key: "jw_cal_key", ev: "jw_cal_events", pend: "jw_cal_pending" };
 
 let KEY = LOCAL ? "local" : (localStorage.getItem(LS.key) || "");
@@ -27,13 +33,17 @@ function addDays(d, n){ const x = new Date(d); x.setDate(x.getDate() + n); retur
 function md(s){ const d = parse(s); return `${d.getMonth()+1}/${d.getDate()} (${DOW[d.getDay()]})`; }
 function uuid(){ return crypto.randomUUID ? crypto.randomUUID() : "p-" + Date.now() + "-" + Math.random().toString(16).slice(2); }
 function live(){ return EVENTS.filter(e => !e.deleted); }
-function onDay(s){ return live().filter(e => e.date === s || (e.end && e.date <= s && s <= e.end)).sort((a,b) => (a.time||"").localeCompare(b.time||"")); }
+// 마켓 일정: 공모주 상장은 맨 뒤, 지표·실적·FOMC 등이 위 (PC와 같음)
+const IPO = e => MARKET && e.category === "신규 상장";
+const RANK = e => !MARKET ? 0 : ["FOMC·금리", "미국 지표", "실적 발표"].includes(e.category) ? 0 : ["만기일", "한국 일정", "휴장"].includes(e.category) ? 1 : e.category === "신규 상장" ? 9 : 2;
+function onDay(s){ return live().filter(e => e.date === s || (e.end && e.date <= s && s <= e.end)).sort((a,b) => (RANK(a) - RANK(b)) || (a.time||"").localeCompare(b.time||"")); }
 function save(){ localStorage.setItem(LS.ev, JSON.stringify(EVENTS)); localStorage.setItem(LS.pend, JSON.stringify(PENDING)); }
 
 // ───── 서버와 맞추기 (최신 수정이 이김) ─────
 async function sync(manual){
   if(LOCAL){ render(); return; }
   if(!KEY || syncing) return;
+  if(MARKET) return syncMarket(manual);
   syncing = true; setStatus(manual ? "받는 중…" : null);
   try{
     const send = PENDING.slice();
@@ -56,6 +66,20 @@ async function sync(manual){
   }catch(e){ syncErr = "인터넷 연결 확인"; }
   finally{ syncing = false; setStatus(); }
 }
+async function syncMarket(manual){
+  syncing = true; setStatus(manual ? "받는 중…" : null);
+  try{
+    const r = await fetch(MAPI + "?t=" + Date.now(), { cache: "no-store", headers: { "X-Key": KEY } });
+    if(r.status === 401){ KEY = ""; localStorage.removeItem(LS.key); syncErr = "비밀번호가 맞지 않아요"; render(); return; }
+    if(r.status === 429){ syncErr = "비밀번호를 여러 번 틀려서 15분 동안 잠겼어요"; KEY = ""; localStorage.removeItem(LS.key); render(); return; }
+    if(!r.ok) throw new Error("http " + r.status);
+    const j = await r.json();
+    if(j && Array.isArray(j.events)){ EVENTS = j.events.filter(e => e && e.date && !e.deleted); MAT = j.updated || j.saved_at || ""; localStorage.setItem("jw_market_at", MAT); save(); syncErr = ""; }
+    else syncErr = "아직 PC에서 마켓 일정을 보낸 적이 없어요";
+    lastSync = Date.now(); render();
+  }catch(e){ syncErr = "인터넷 연결 확인"; }
+  finally{ syncing = false; setStatus(); }
+}
 function setStatus(txt){
   const el = $("#st");
   if(LOCAL){ el.textContent = "이 폰에만 저장돼요"; return; }
@@ -63,6 +87,8 @@ function setStatus(txt){
   if(syncErr){ el.textContent = syncErr; return; }
   if(!lastSync){ el.textContent = ""; return; }
   const m = Math.round((Date.now() - lastSync) / 60000);
+  if(MARKET){ const a = MAT || localStorage.getItem("jw_market_at") || ""; const d = a ? new Date(a) : null;
+    el.textContent = d && !isNaN(d) ? `PC 정리 ${d.getMonth()+1}/${d.getDate()} ${p2(d.getHours())}:${p2(d.getMinutes())}` : ""; return; }
   el.textContent = "PC와 맞춤 " + (m < 1 ? "방금" : m + "분 전") + (PENDING.length ? " · 보낼 것 " + PENDING.length : "");
 }
 function change(e){
@@ -106,9 +132,10 @@ function evRow(e){
 }
 function dayBox(s){
   const list = onDay(s), h = HOL[s];
-  let x = `<div class="box"><div class="cap"><span>${md(s)} 일정</span><button type="button" id="add">+ 일정 추가</button></div>
+  let x = MARKET ? `<div class="box"><div class="cap"><span>${md(s)} 마켓 일정</span></div>` : `<div class="box"><div class="cap"><span>${md(s)} 일정</span><button type="button" id="add">+ 일정 추가</button></div>
     <div class="quick"><input id="qi" placeholder="예) ${s.slice(2,4)+s.slice(5,7)+s.slice(8,10)} 제주도여행 2박3일" enterkeyhint="done"><button type="button" id="qb">추가</button></div>
     <div class="hint">날짜(6자리)·시간(14:00)·2박3일도 알아들어요. 일정을 누르면 고치거나 지울 수 있어요.</div>`;
+  if(MARKET) x += '<div class="hint">시각은 한국 시간 · (예정)은 아직 공식 확정 전 · PC에서 고치면 여기도 바뀌어요.</div>';
   if(h) x += `<div class="ev hol"><span class="c" style="background:#C83C3C"></span><span class="t">[공휴일] ${esc(h)}</span></div>`;
   x += list.length ? list.map(evRow).join("") : (h ? "" : '<div class="empty">일정 없음</div>');
   return x + "</div>";
@@ -118,11 +145,13 @@ function upcoming(){
   for(const e of live()){
     const last = e.end || e.date;
     if(last < ymd(t) || e.date > ymd(end)) continue;
-    rows.push({ k: e.date + (e.time || "99"), d: e.end ? `${md(e.date).split(" ")[0]}~${md(e.end).split(" ")[0]}` : md(e.date), x: (e.time ? e.time + " " : "") + e.title, c: COLOR[e.category] || "#839192", date: e.date, hol: false });
+    rows.push({ k: e.date + RANK(e) + (e.time || "99"), d: e.end ? `${md(e.date).split(" ")[0]}~${md(e.end).split(" ")[0]}` : md(e.date), x: (e.time ? e.time + " " : "") + e.title, c: COLOR[e.category] || "#839192", date: e.date, hol: false, ipo: IPO(e) });
   }
-  for(let d = t; d <= end; d = addDays(d, 1)){ const s = ymd(d); if(HOL[s]) rows.push({ k: s + "00", d: md(s), x: "[공휴일] " + HOL[s], date: s, hol: true }); }
+  for(let d = t; d <= end; d = addDays(d, 1)){ const s = ymd(d); if(HOL[s]) rows.push({ k: s + (MARKET ? "1" : "") + "00", d: md(s), x: "[공휴일] " + HOL[s], date: s, hol: true }); }
   rows.sort((a, b) => a.k.localeCompare(b.k));
-  return `<div class="box"><div class="cap"><span>다가오는 일정·공휴일 (30일)</span></div>${rows.length ? rows.map(r => `<div class="up ${r.hol ? "hol" : ""}" data-d="${esc(r.date)}"><span class="d">${esc(r.d)}</span><span class="x" ${r.hol ? "" : `style="color:${r.c}"`}>${esc(r.x)}</span></div>`).join("") : '<div class="empty">없음</div>'}</div>`;
+  const row = r => `<div class="up ${r.hol ? "hol" : ""}" data-d="${esc(r.date)}"><span class="d">${esc(r.d)}</span><span class="x" ${r.hol ? "" : `style="color:${r.c}"`}>${esc(r.x)}</span></div>`;
+  const main = rows.filter(r => !r.ipo), ipo = rows.filter(r => r.ipo);
+  return `<div class="box"><div class="cap"><span>${MARKET ? "다가오는 마켓 일정·공휴일 (30일)" : "다가오는 일정·공휴일 (30일)"}</span></div>${main.length ? main.map(row).join("") : '<div class="empty">없음</div>'}${ipo.length ? '<div class="updiv">신규 상장</div>' + ipo.map(row).join("") : ""}</div>`;
 }
 function monthView(){
   const first = new Date(CUR.getFullYear(), CUR.getMonth(), 1), start = addDays(first, -first.getDay()), t = ymd(today()), sel = ymd(SEL);
@@ -159,7 +188,7 @@ function render(){
     if(el.classList.contains("up")){ CUR = new Date(SEL); VIEW = "d"; window.scrollTo(0, 0); }
     render();
   }));
-  document.querySelectorAll(".ev[data-id]").forEach(el => el.addEventListener("click", () => edit(EVENTS.find(e => e.id === el.dataset.id))));
+  if(!MARKET) document.querySelectorAll(".ev[data-id]").forEach(el => el.addEventListener("click", () => edit(EVENTS.find(e => e.id === el.dataset.id))));
   const add = $("#add"); if(add) add.addEventListener("click", () => edit(null));
   const qi = $("#qi"), qb = $("#qb");
   const go = () => { const e = quick(qi.value); if(e){ qi.value = ""; change(e); } };
@@ -169,7 +198,7 @@ function render(){
 }
 function lockScreen(){
   $("#ctl").style.display = $("#ctl2").style.display = "none";
-  $("#main").innerHTML = `<div class="lock"><b>캘린더 비밀번호</b><div style="font-size:13px;color:#8a7a66">Cloudflare에 정해 둔 캘린더 비밀번호를 한 번만 넣어 주세요. 이 폰에 기억돼요.</div>
+  $("#main").innerHTML = `<div class="lock"><b>${MARKET ? "정욱봇 비밀번호" : "캘린더 비밀번호"}</b><div style="font-size:13px;color:#8a7a66">Cloudflare에 정해 둔 비밀번호(뉴스 화면과 같은 것)를 한 번만 넣어 주세요. 이 폰에 기억돼요.</div>
     ${syncErr ? `<div class="err">${esc(syncErr)}</div>` : ""}<input id="pw" type="password" autocomplete="current-password"><button type="button" id="pwb">열기</button></div>`;
   const go = () => { const v = $("#pw").value.trim(); if(v){ KEY = v; localStorage.setItem(LS.key, v); syncErr = ""; render(); sync(true); } };
   $("#pwb").addEventListener("click", go);
@@ -207,13 +236,13 @@ document.querySelectorAll(".vw").forEach(b => b.addEventListener("click", () => 
 if($("#sync")) $("#sync").addEventListener("click", () => sync(true));
 // 이 폰에서 캘린더 잠그기: 기억한 비밀번호와 저장본을 지움 (다시 열 때 비밀번호 필요)
 if($("#lockb")) $("#lockb").addEventListener("click", () => {
-  if(!confirm("이 폰에서 캘린더를 잠글까요? 다음에 열 때 비밀번호를 다시 넣어야 해요.")) return;
+  if(!confirm(MARKET ? "이 폰에서 잠글까요? 뉴스의 시가배팅·테마 시세도 다시 비밀번호가 필요해요." : "이 폰에서 캘린더를 잠글까요? 다음에 열 때 비밀번호를 다시 넣어야 해요.")) return;
   KEY = ""; EVENTS = []; PENDING = [];
   [LS.key, LS.ev, LS.pend].forEach(k => localStorage.removeItem(k));
   render();
 });
 document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(false); });
-setInterval(() => sync(false), 60 * 1000);
+setInterval(() => sync(false), (MARKET ? 5 : 1) * 60 * 1000);
 setInterval(() => setStatus(), 30 * 1000);
 fetch((LOCAL ? "../" : "") + "holidays.json", { cache: "no-store" }).then(r => r.json()).then(h => { HOL = h || {}; render(); }).catch(() => {});
 render(); sync(false);
