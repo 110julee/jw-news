@@ -175,14 +175,30 @@ function weekView(){
   }
   return x + "</div>";
 }
+// 마켓 일정 찾기: 제목·메모·분류에 들어간 일정을 날짜 상관없이 모두 (누르면 그 날로)
+let MSQ = "";
+function searchBox(){ return `<div class="msr"><input id="msq" type="search" placeholder="일정 찾기 (예: 마이크론, FOMC, CPI)" value="${esc(MSQ)}" enterkeyhint="search" autocomplete="off"></div><div id="msres"></div>`; }
+function drawSearch(){
+  const box = $("#msres"); if(!box) return;
+  const q = MSQ.trim().toLowerCase();
+  if(!q){ box.innerHTML = ""; return; }
+  const t = ymd(today());
+  const hits = live().filter(e => (e.title + " " + (e.memo || "") + " " + e.category).toLowerCase().includes(q))
+    .sort((a, b) => (a.date + (a.time || "99")).localeCompare(b.date + (b.time || "99")));
+  box.innerHTML = `<div class="box"><div class="cap"><span>'${esc(MSQ.trim())}' 들어간 일정 ${hits.length}건</span></div>${hits.length ? hits.map(e =>
+    `<div class="up ${(e.end || e.date) < t ? "past" : ""}" data-d="${esc(e.date)}"><span class="d">${esc(md(e.date))}</span><span class="x" style="color:${COLOR[e.category] || "#839192"}">${e.time ? esc(e.time) + " " : ""}${esc(e.title)}</span></div>`).join("") : '<div class="empty">찾는 글자가 들어간 일정이 없어요</div>'}</div>`;
+  box.querySelectorAll("[data-d]").forEach(el => el.addEventListener("click", () => { SEL = parse(el.dataset.d); CUR = new Date(SEL); VIEW = "d"; MSQ = ""; render(); window.scrollTo(0, 0); }));
+}
 function render(){
   if(!KEY){ lockScreen(); return; }
+  if(document.activeElement && document.activeElement.id === "msq"){ drawSearch(); return; }   // 글자 치는 중에는 화면 그대로
   $("#ctl").style.display = $("#ctl2").style.display = "";
   $("#ttl").textContent = title();
   document.querySelectorAll(".vw").forEach(b => b.classList.toggle("on", b.dataset.v === VIEW));
   const s = ymd(VIEW === "d" ? CUR : SEL);
   let x = VIEW === "m" ? monthView() + dayBox(s) : VIEW === "w" ? weekView() + dayBox(s) : dayBox(ymd(CUR));
-  $("#main").innerHTML = x + upcoming();
+  $("#main").innerHTML = (MARKET ? searchBox() : "") + x + upcoming();
+  if(MARKET){ const q = $("#msq"); q.addEventListener("input", () => { MSQ = q.value; drawSearch(); }); drawSearch(); }
   document.querySelectorAll("[data-d]").forEach(el => el.addEventListener("click", () => {
     SEL = parse(el.dataset.d);
     if(el.classList.contains("up")){ CUR = new Date(SEL); VIEW = "d"; window.scrollTo(0, 0); }
