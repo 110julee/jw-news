@@ -1,0 +1,15 @@
+name: check-live (임시)
+on: workflow_dispatch
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          W=https://wispy-bar-1780.wjddnr2298.workers.dev
+          echo "ver: $(curl -s $W/ver)"
+          echo "cal no key: $(curl -s -o /dev/null -w '%{http_code}' $W/cal) $(curl -s $W/cal)"
+          echo "priv no key: $(curl -s -o /dev/null -w '%{http_code}' $W/priv/theme)"
+          echo "chart: $(curl -s -o /dev/null -w '%{http_code}' "$W/chart?sym=%5EKS11&iv=1d") $(curl -s "$W/chart?sym=%5EKS11&iv=1d" | head -c 120)"
+          echo "quote: $(curl -s "$W/quote?etf=SOXX" | head -c 150)"
+          echo "foreign origin: $(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' $W/ver)"
