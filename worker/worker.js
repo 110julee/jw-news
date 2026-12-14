@@ -280,6 +280,8 @@ async function calHandle(request, env) {
 }
 
 
+const WORKER_VER = "2026-12-14 자동배포";
+
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
 const CHART_RANGES = { "5m": "1d", "1d": "2y", "1wk": "10y", "1mo": "max" };
@@ -379,6 +381,8 @@ export default {
       catch (e) { return new Response(JSON.stringify({ error: "fail" }), { status: 500, headers: headers() }); }
     }
     if (request.method !== "GET") return new Response("not found", { status: 404 });
+    // 자동 배포 확인용: 지금 돌고 있는 코드 버전
+    if (url.pathname === "/ver") return new Response(JSON.stringify({ ver: WORKER_VER }), { headers: headers({ "Cache-Control": "no-store" }) });
     const fresh = url.searchParams.get("fresh") === "1";
     const reply = ([body, x]) => new Response(body, { headers: headers({ "Cache-Control": "no-store", "X-Cache": x }) });
     try {
