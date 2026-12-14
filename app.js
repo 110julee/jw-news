@@ -101,6 +101,13 @@ function newsItem(n, more, isNew){
   const cls = read ? "read" : isNew ? "new" : "";
   return `<li class="${cls}"><a href="${esc(u)}" data-u="${esc(n.u || "")}" target="_blank" rel="noopener noreferrer"><span class="tt">${isNew && !read ? '<span class="nb">NEW</span>' : ""}${esc(n.t)}<span class="meta">${esc(src)} · ${ago(n.ts)}</span></span></a></li>`;
 }
+function winList(arr, w, lim){
+  arr = arr || [];
+  const cur = arr.filter(n => inWin(n, w)).slice(0, lim), old = arr.filter(n => !inWin(n, w)).slice(0, 3);
+  let h = cur.length ? "<ul>" + cur.map(n => newsItem(n, null, false)).join("") + "</ul>" : '<div class="empty">이 기간 기사 없음</div>';
+  if(old.length) h += '<div class="oldcap">그 이전 기사</div><ul class="oldl">' + old.map(n => newsItem(n, null, false)).join("") + "</ul>";
+  return h;
+}
 function newsList(arr){
   if(!arr || !arr.length) return '<div class="empty">최근 기사 없음</div>';
   return "<ul>" + arr.map(n => newsItem(n, null, false)).join("") + "</ul>";
@@ -119,30 +126,64 @@ function renderTabs(){
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
 }
 
+// ───── 기사 시간 범위 (PC와 같음) ─────
+// 자동: 09시 전 = 전날 20:00~지금 / 09시 후 = 직전 거래일 15:30(장 마감)~지금. 밤새 = 전날 20:00~오늘 08:00. 24시간.
+let WIN = "auto", HOL = {};
+const KST = 9 * 3600;
+function kstParts(ts){ const d = new Date((ts + KST) * 1000); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), wd: d.getUTCDay() }; }
+function kstAt(p, dayOff, h, mi){ return Date.UTC(p.y, p.m - 1, p.d + dayOff, h, mi || 0) / 1000 - KST; }
+function ymdK(ts){ const p = kstParts(ts); return `${p.y}-${String(p.m).padStart(2,"0")}-${String(p.d).padStart(2,"0")}`; }
+function isTradeDay(ts){ const p = kstParts(ts); return p.wd !== 0 && p.wd !== 6 && !HOL[ymdK(ts)] && !(p.m === 12 && p.d === 31); }
+function newsWin(){
+  const now = Math.floor(Date.now() / 1000), p = kstParts(now);
+  if(WIN === "24h") return { label: "최근 24시간", from: now - 86400, to: 0 };
+  if(WIN === "night"){ const end = kstAt(p, 0, 8), st = kstAt(p, -1, 20); return now < end ? { label: "밤새 (전날 20:00~08:00)", from: kstAt(p, -2, 20), to: kstAt(p, -1, 8) } : { label: "밤새 (어제 20:00~오늘 08:00)", from: st, to: end }; }
+  if(p.h < 9) return { label: "어제 20:00 이후", from: kstAt(p, -1, 20), to: 0 };
+  let k = -1; while(k > -15 && !isTradeDay(kstAt(p, k, 12))) k--;
+  const c = kstAt(p, k, 15, 30), q = kstParts(c);
+  return { label: `${k === -1 ? "어제" : `${q.m}/${q.d}(${"일월화수목금토"[q.wd]})`} 장 마감(15:30) 이후`, from: c, to: 0 };
+}
+function inWin(n, w){ return n.ts && n.ts >= w.from && (!w.to || n.ts <= w.to); }
+function winWhen(w){ const days = (Date.now() / 1000 - w.from) / 86400; return days <= 0.95 ? "1d" : days <= 2.9 ? "3d" : "7d"; }
+function winChips(w){
+  return `<div class="chips wn">${[["auto", "자동"], ["night", "밤새"], ["24h", "24시간"]].map(([v, n]) => `<button type="button" class="chip ${v === WIN ? "on" : ""}" data-w="${v}">${n}</button>`).join("")}<span class="wl">${esc(w.label)}</span></div>`;
+}
+function hookWin(){ document.querySelectorAll(".chip[data-w]").forEach(b => b.addEventListener("click", () => { WIN = b.dataset.w; render(); load(false, true); })); }
+function whenTxt(ts){
+  if(!ts) return "";
+  const now = Math.floor(Date.now() / 1000), a = kstParts(ts), t = new Date((ts + KST) * 1000);
+  const hm2 = `${String(t.getUTCHours()).padStart(2,"0")}:${String(t.getUTCMinutes()).padStart(2,"0")}`;
+  const day = ymdK(ts) === ymdK(now) ? "오늘" : ymdK(ts) === ymdK(now - 86400) ? "어제" : `${a.m}/${a.d}`;
+  return `${day} ${hm2} · ${ago(ts)}`;
+}
+
 // ───── 핵심 이슈 (PC가 계산해서 보낸 결과를 보여 주기만 함) ─────
 function safeU(u){ return /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : ""; }
 function renderIs(){
   if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("핵심 이슈는 비밀번호가 필요해요"); hookKey(); return; }
   if(!ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 핵심 이슈를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
-  const at = Date.parse(ISSUES.at) / 1000;
-  let h = `<div class="bar"><div class="base">PC 정욱봇이 정리 · ${hm(at)} (${ago(at)})</div></div>`;
+  const at = Date.parse(ISSUES.at) / 1000, stale = Date.now() / 1000 - at > 20 * 60;
+  const wl = ISSUES.win && ISSUES.win.label ? ISSUES.win.label : "";
+  let h = `<div class="isat ${stale ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}</b>${stale ? "<br>오래된 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : ""}</div>`;
   const moves = Array.isArray(ISSUES.moves) ? ISSUES.moves : [];
-  h += `<div class="box"><div class="cap">오늘 크게 움직인 것과 이유</div>`;
+  h += `<div class="box"><div class="cap">크게 움직인 것과 이유${wl ? " · " + esc(wl) : ""}</div>`;
   h += moves.length ? "<ul>" + moves.map(m => {
     const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg);
-    const body = `<span class="tt"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${m.reason && m.reason !== "원인 불명" ? " why" : ""}">${esc(m.reason || "원인 불명")}</span></span>`;
+    const body = `<span class="tt"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${m.reason && m.reason !== "원인 불명" ? " why" : ""}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`;
     return `<li>${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
   }).join("") + "</ul>" : '<div class="empty">아직 없음</div>';
   h += "</div>";
-  const picks = Array.isArray(ISSUES.picks) ? ISSUES.picks : [];
-  h += `<div class="box"><div class="cap">볼 만한 뉴스 (장 전 후보)</div>`;
-  h += picks.length ? "<ul>" + picks.map((n, i) => {
+  const all = Array.isArray(ISSUES.picks) ? ISSUES.picks : [];
+  const pickList = (picks, start) => "<ul>" + picks.map((n, i) => {
     const u = safeU(n.u), read = READ.has(n.u);
     const tags = (n.tags || []).map(t => `<span class="tg">${esc(t)}</span>`).join("") + (n.warn || []).map(t => `<span class="tg w">${esc(t)}</span>`).join("");
-    const body = `<span class="tt"><span class="rk">${i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + ago(n.ts) : ""}</span></span>`;
+    const body = `<span class="tt"><span class="rk">${start + i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + whenTxt(n.ts) : ""}</span></span>`;
     return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`;
-  }).join("") + "</ul>" : '<div class="empty">아직 없음</div>';
-  h += `</div><div class="note">PC에서 기사 제목으로 찾은 이유라 틀릴 수 있어요. 참고용이며 투자 권유가 아닙니다.</div>`;
+  }).join("") + "</ul>";
+  const cur = all.filter(n => !n.old), old = all.filter(n => n.old);
+  h += `<div class="box"><div class="cap">볼 만한 뉴스 (장 전 후보)${wl ? " · " + esc(wl) : ""}</div>${cur.length ? pickList(cur, 0) : '<div class="empty">이 기간 기사 없음</div>'}</div>`;
+  if(old.length) h += `<div class="box oldb"><div class="cap">그 이전 기사</div>${pickList(old, cur.length)}</div>`;
+  h += `<div class="note">PC에서 기사 제목으로 찾은 이유라 틀릴 수 있어요. 참고용이며 투자 권유가 아닙니다.</div>`;
   $("#main").innerHTML = h;
   hookLinks();
 }
@@ -302,7 +343,8 @@ function renderSec(){
   const list = CFG.sectors.filter(s => !GROUP || s.g === GROUP).sort((a, b) => (sortVal(b, key) ?? -999) - (sortVal(a, key) ?? -999));
   const any = list.map(s => SECQ[s.etf]).find(q => q && q.ok && q.close_time);
   const closeDay = any ? any.close_time.slice(0, 5) : "";
-  let h = `<div class="chips">${[["", "전체 섹터"], ...groups.map(g => [g, g])].map(([v, n]) => `<button type="button" class="chip ${v === GROUP ? "on" : ""}" data-g="${esc(v)}">${esc(n)}</button>`).join("")}</div>
+  const w = newsWin();
+  let h = winChips(w) + `<div class="chips">${[["", "전체 섹터"], ...groups.map(g => [g, g])].map(([v, n]) => `<button type="button" class="chip ${v === GROUP ? "on" : ""}" data-g="${esc(v)}">${esc(n)}</button>`).join("")}</div>
     <div class="bar"><div class="base">기준: ${esc(BASEDAY)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
     <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>`;
   h += `<div class="box"><div class="cap">섹터 순위 · ${SORT === "kr" ? "한국마감대비" : "넥스트마감대비"} 많이 오른 순 (누르면 그 섹터 기사로 이동)</div>`;
@@ -317,11 +359,12 @@ function renderSec(){
   h += "</div>";
   list.forEach((s, i) => {
     h += `<div class="box" id="s${i}"><div class="sec-h"><b class="${cls(sortVal(s, key))}">${i+1}위 ${esc(s.name)}</b>
-      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${newsList(SECN[s.etf])}</div>`;
+      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${winList(SECN[s.etf], w, CFG.sector_news_limit || 4)}</div>`;
   });
   h += '<div class="note">참고용이며 투자 권유가 아닙니다.</div>';
   $("#main").innerHTML = h;
   $("#sort").addEventListener("click", () => { SORT = SORT === "kr" ? "nx" : "kr"; render(); });
+  hookWin();
   document.querySelectorAll(".chip[data-g]").forEach(b => b.addEventListener("click", () => { GROUP = b.dataset.g; render(); }));
   document.querySelectorAll(".rank").forEach(b => b.addEventListener("click", () => {
     const el = document.getElementById("s" + b.dataset.i);
@@ -375,22 +418,25 @@ function renderKw(k){
     const all = new Set(SEEN[k] || []); news.forEach(n => all.add(n.u));
     SEEN[k] = [...all].slice(-500); localStorage.setItem(SEEN_KEY, JSON.stringify(SEEN));
   }
-  $("#main").innerHTML = kwTools(k) + `<div class="find"><input id="find" type="search" placeholder="목록에서 찾기" value="${esc(FIND)}" enterkeyhint="search"></div><div id="kwlist"></div>
+  const w = priv ? newsWin() : null;
+  $("#main").innerHTML = (priv ? winChips(w) : "") + kwTools(k) + `<div class="find"><input id="find" type="search" placeholder="목록에서 찾기" value="${esc(FIND)}" enterkeyhint="search"></div><div id="kwlist"></div>
     <div class="note">새 기사는 NEW · 읽은 기사는 회색 · 같은 기사는 "외 N곳"으로 묶음</div>`;
   const draw = () => {
     const flags = NEWFLAGS[k].flags;
     const f = FIND.trim().toLowerCase();
-    const shown = f ? groups.filter(g => (g.main.t + " " + g.main.s + " " + g.more.map(n => n.t).join(" ")).toLowerCase().includes(f)) : groups;
+    const shown0 = f ? groups.filter(g => (g.main.t + " " + g.main.s + " " + g.more.map(n => n.t).join(" ")).toLowerCase().includes(f)) : groups;
+    const shown = w ? shown0.filter(g => inWin(g.main, w)) : shown0, cur = shown, old = w ? shown0.filter(g => !inWin(g.main, w)) : [];
     const newN = groups.filter(g => flags.has(g.main.u) && !READ.has(g.main.u)).length;
     const dup = news.length - groups.length;
     const cap = `${esc(k)} · ${groups.length}건${dup ? ` (같은 기사 ${dup}건 묶음)` : ""}${newN ? ` · <b class="nn">NEW ${newN}건</b>` : ""}`;
     $("#kwlist").innerHTML = `<div class="box"><div class="cap">${f ? `'${esc(FIND.trim())}' 들어간 기사 ${shown.length}건 · ` : ""}${cap}</div>
-      ${shown.length ? "<ul>" + shown.map(g => newsItem(g.main, g.more, flags.has(g.main.u))).join("") + "</ul>" : '<div class="empty">' + (f ? "찾는 글자가 들어간 기사가 없어요" : "최근 기사 없음") + "</div>"}</div>`;
+      ${cur.length ? "<ul>" + cur.map(g => newsItem(g.main, g.more, flags.has(g.main.u))).join("") + "</ul>" : '<div class="empty">' + (f ? "찾는 글자가 들어간 기사가 없어요" : w ? "이 기간 기사 없음" : "최근 기사 없음") + "</div>"}</div>
+      ${old.length ? `<div class="box oldb"><div class="cap">그 이전 기사 ${old.length}건</div><ul>${old.map(g => newsItem(g.main, g.more, false)).join("")}</ul></div>` : ""}`;
     hookLinks();
   };
   $("#find").addEventListener("input", e => { FIND = e.target.value; draw(); });
   $("#find").addEventListener("blur", () => { if(renderLater) setTimeout(render, 0); });
-  hookKwTools(k);
+  hookKwTools(k); hookWin();
   draw();
 }
 
@@ -414,7 +460,7 @@ function status(){
   $("#upd").textContent = `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")} (${mins < 1 ? "방금" : mins + "분 전"})`;
 }
 // ───── 자료 받기 (지금 보는 탭 위주) ─────
-function stripWhen(q){ const m = String(q).match(/\s*when:(\d+)d\s*/); return { q: String(q).replace(/\s*when:\d+d\s*/g, " ").trim(), when: m && +m[1] >= 7 ? "7d" : m ? "1d" : "7d" }; }
+function stripWhen(q){ const m = String(q).match(/\s*when:(\d+)d\s*/); return { q: String(q).replace(/\s*when:\d+d\s*/g, " ").trim(), when: m && +m[1] >= 7 ? "7d" : m && +m[1] >= 3 ? "3d" : m ? "1d" : "7d" }; }
 async function loadKw(k, f){
   const t = "&t=" + Date.now();
   const priv = (CFG.private_tabs || []).includes(k);
@@ -422,7 +468,9 @@ async function loadKw(k, f){
   if(priv){
     if(!PRESETS) return;
     const p = PRESETS[k]; if(!p) return;
-    rs = await Promise.allSettled((Array.isArray(p) ? p : [p]).map(x => { const s = stripWhen(x); return getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${s.when}&n=30${f}${t}`, 20000, true); }));
+    rs = await Promise.allSettled((Array.isArray(p) ? p : [p]).map(x => { const s = stripWhen(x), ww = winWhen(newsWin()), order = ["1d", "3d", "7d"];
+      const when = order[Math.max(order.indexOf(s.when), order.indexOf(ww), 1)];   // 그 이전 기사도 보이게 최소 3일
+      return getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${when}&n=40${f}${t}`, 20000, true); }));
   } else if((CFG.keywords || []).includes(k)){
     const terms = (CFG.keyword_query && CFG.keyword_query[k]) || [k];
     rs = await Promise.allSettled(terms.map(q => getJson(`${LIVE_URL}/news?q=${enc(q)}${f}${t}`, 20000)));
@@ -448,8 +496,9 @@ async function loadSec(f){
   if(!ok && GH && Array.isArray(GH.sectors)){ GH.sectors.forEach(s => { if(s.quote && !SECQ[s.etf]) SECQ[s.etf] = s.quote; if(s.news && !SECN[s.etf]) SECN[s.etf] = s.news; }); BASEDAY = BASEDAY || GH.base_day; }
   if(VIEW === "sec") render();
   // 기사는 뒤에서 채움
-  Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/news?q=${enc(s.q)}${f}${t}`, 20000))).then(ns => {
-    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) SECN[CFG.sectors[i].etf] = n.news.slice(0, CFG.sector_news_limit || 4); });
+  const wh = winWhen(newsWin()) === "1d" ? "3d" : winWhen(newsWin());   // 그 이전 기사도 보이게 조금 넓게
+  Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${wh}${f}${t}`, 20000))).then(ns => {
+    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) SECN[CFG.sectors[i].etf] = n.news; });
     if(VIEW === "sec") render();
   });
 }
@@ -495,6 +544,7 @@ async function load(manual, quiet){
       const [c, g] = await Promise.allSettled([getJson("config.json?t=" + Date.now(), 10000), getJson("data/news.json?t=" + Date.now(), 15000)]);
       if(val(c) && Array.isArray(c.value.sectors)) CFG = c.value;
       if(val(g)) GH = g.value;
+      if(!Object.keys(HOL).length){ try{ HOL = await getJson("holidays.json", 10000) || {}; }catch(e){} }
     }
     if(CFG){
       if(KEY() && (!PKW || manual || !quiet)) await loadPriv();

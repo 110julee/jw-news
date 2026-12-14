@@ -419,7 +419,7 @@ export default {
         if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: headers() });
         if (!env.CAL_KEY || !(await keyOk(request, env))) { noteFail(ip); return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: headers() }); }
         const q = (url.searchParams.get("q") || "").slice(0, 400).trim();
-        const when = url.searchParams.get("when") === "7d" ? "7d" : "1d";
+        const when = ["1d", "3d", "7d"].includes(url.searchParams.get("when")) ? url.searchParams.get("when") : "1d";
         const n = Math.min(60, Math.max(1, parseInt(url.searchParams.get("n") || "30") || 30));
         if (!q) return new Response("empty", { status: 400, headers: headers() });
         return reply(await cached(ctx, url.origin + "/pnews/" + when + "/" + n + "/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
@@ -429,10 +429,11 @@ export default {
         const q = url.searchParams.get("q") || "";
         let when, n;
         const sec = cfg.sectors.find(s => s.q === q);
-        if (sec) { when = "1d"; n = cfg.sector_news_limit || 6; }
+        // 섹터 기사: 폰이 기간(밤새·전일 마감 이후)을 고를 수 있게 3일·7일도 허용, 최대 12건
+        if (sec) { when = ["3d", "7d"].includes(url.searchParams.get("when")) ? url.searchParams.get("when") : "1d"; n = when === "1d" ? (cfg.sector_news_limit || 6) : 12; }
         else if (cfg.keywords.includes(q)) { when = cfg.keyword_when || "7d"; n = cfg.keyword_limit || 20; }
         else return new Response("unknown", { status: 400, headers: headers() });
-        return reply(await cached(ctx, url.origin + "/news/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
+        return reply(await cached(ctx, url.origin + "/news/" + when + "/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
       }
     } catch (e) {
       return new Response(JSON.stringify({ error: "fail" }), { status: 502, headers: headers() });
