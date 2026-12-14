@@ -344,6 +344,21 @@ async function krQuote(code) {
   return null;
 }
 
+// ───────── 경제 방송 유튜브 영상 제목 (공식 RSS, 전날밤 핵심이슈 주제 힌트용. PC와 같은 채널) ─────────
+const YT_CHANNELS = ["UCF8AeLlUbEpKju6v1H6p8Eg"];
+async function ytTitles(ch) {
+  const xml = await get(`https://www.youtube.com/feeds/videos.xml?channel_id=${ch}`, "text", 1, 8000);
+  const out = [];
+  for (const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const e = m[1];
+    const t = decode((e.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
+    const u = (e.match(/<link[^>]*href="([^"]+)"/) || [])[1] || "";
+    const ts = Math.floor(Date.parse((e.match(/<published>([^<]+)<\/published>/) || [])[1] || "") / 1000) || 0;
+    if (t && /^https:\/\/www\.youtube\.com\//.test(u)) out.push({ t, u, ts });
+  }
+  return out.slice(0, 30);
+}
+
 function headers(extra) {
   return Object.assign({
     "Content-Type": "application/json; charset=utf-8",
@@ -404,6 +419,11 @@ export default {
         return reply(await cached(ctx, url.origin + "/chart/" + encodeURIComponent(sym) + "/" + iv, 60, fresh, () => chartData(sym, iv)));
       }
       if (url.pathname.startsWith("/priv/")) return await privHandle(request, env, url.pathname.slice(6));
+      if (url.pathname === "/yt") {
+        const ch = url.searchParams.get("ch") || YT_CHANNELS[0];
+        if (!YT_CHANNELS.includes(ch)) return new Response("unknown", { status: 400, headers: headers() });
+        return reply(await cached(ctx, url.origin + "/yt/" + ch, 600, fresh, async () => ({ items: await ytTitles(ch), built_ts: Math.floor(Date.now() / 1000) })));
+      }
       if (url.pathname === "/krq") {
         // 비밀번호가 맞을 때만 (6자리 종목코드, 한 번에 20개까지)
         const ip = request.headers.get("CF-Connecting-IP") || "?";

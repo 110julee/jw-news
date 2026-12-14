@@ -227,19 +227,23 @@ function issLi(body, u, read, rel){ return `<li class="${read ? "read" : ""}">${
 function renderIs(kind){
   const td = kind === "td", name = td ? "당일 이슈" : "전날밤 핵심이슈";
   if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox(name + "는 비밀번호가 필요해요"); hookKey(); return; }
-  if(!ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 정리를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
+  const S0 = td ? (ISSUES && ISSUES.today) : issueView();
+  if(!td && (!S0 || !pcIssueFresh()) && LOCAL_BUSY && (!S0 || !S0.local)){ $("#main").innerHTML = `<div class="box"><div class="empty">PC 정리가 지금 것이 아니라서, 폰에서 바로 정리하는 중이에요… (20초쯤)</div></div>`; return; }
+  if(!td && !S0){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : LOCAL_ERR ? esc(LOCAL_ERR) + " · [새로 받기]를 눌러 주세요" : "정리를 불러오지 못했어요. [새로 받기]를 눌러 주세요."}</div></div>`; return; }
+  if(td && !ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 정리를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
   const now = Math.floor(Date.now() / 1000), p = kstParts(now), h8 = kstAt(p, 0, 8);
-  const S = td ? ISSUES.today : ISSUES;
+  const S = S0;
   if(td && (!S || !S.win || S.win.from !== h8)){
     $("#main").innerHTML = `<div class="box"><div class="empty">${now < h8 ? "당일 이슈는 오전 8시부터 모아요." : "오늘 정리가 아직 안 왔어요. PC와 정욱봇이 켜져 있으면 10분쯤마다 새로 정리돼요."}</div></div>`; return;
   }
   const at = Date.parse(S.at) / 1000, wl = S.win && S.win.label ? S.win.label : "";
   const oldSum = !td && S.win && S.win.to && S.win.to < h8 - 60;   // 오늘 아침 것이 아닌 예전 정리
   const stale = oldSum || (td ? now - at > 25 * 60 : (now < h8 && now - at > 25 * 60));
-  const note = oldSum ? "예전 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요."
+  const note = S.local ? `PC가 꺼져 있어서 폰에서 바로 정리했어요${now < h8 ? " (열 때마다 10분 간격으로 새로)" : " (오전 8시 기준 최종)"}. 키움 종목 줄과 PC 개인 기준 점수는 PC에서만 나와요.${S.partial ? " 일부 기사를 못 받았어요." : ""}`
+    : oldSum ? "예전 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요."
     : td ? (stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "PC가 10분쯤마다 새로 정리해요.")
     : (now >= h8 ? "오전 8시까지의 최종 정리예요." : stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "오전 8시까지 10분마다 새로 정리돼요.");
-  let h = `<div class="isat ${stale ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}</b><br>${note}</div>`;
+  let h = `<div class="isat ${stale && !S.local ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}${S.local ? " · 폰에서 정리" : " · PC 정리"}</b><br>${note}</div>`;
   const moves = Array.isArray(S.moves) ? S.moves : [], heads = Array.isArray(S.heads) ? S.heads : [];
   const unk = m => !m.reason || String(m.reason).startsWith("원인 불명");
   const mv = m => {
@@ -625,7 +629,7 @@ async function load(manual, quiet){
       if(KEY() && (!PKW || manual || !quiet)){ await loadPriv(); RELMAP = null; }
       if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "is";
       renderTabs(); render();
-      if(VIEW === "is" || VIEW === "td"){ if(KEY()) await loadIssues(); }
+      if(VIEW === "is" || VIEW === "td"){ if(KEY()){ await loadIssues(); if(VIEW === "is") ensureLocalIssues(manual); } }
       else if(VIEW === "mk") await loadMk(f);
       else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
       else if(VIEW === "sec") await loadSec(f);
