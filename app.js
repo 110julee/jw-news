@@ -96,18 +96,19 @@ function groupNews(news){
   }
   return groups;
 }
-function newsItem(n, more, isNew){
+function newsItem(n, more, isNew, rel){
   const u = /^https:\/\/[^\s"'<>]+$/.test(n.u || "") ? n.u : "#";
   const read = READ.has(n.u);
   const src = more && more.length ? `${n.s} 외 ${more.length}곳` : n.s;
   const cls = read ? "read" : isNew ? "new" : "";
-  return `<li class="${cls}"><a href="${esc(u)}" data-u="${esc(n.u || "")}" target="_blank" rel="noopener noreferrer"><span class="tt">${isNew && !read ? '<span class="nb">NEW</span>' : ""}${esc(n.t)}<span class="meta">${esc(src)} · ${ago(n.ts)}</span></span></a></li>`;
+  return `<li class="${cls}"><a href="${esc(u)}" data-u="${esc(n.u || "")}" target="_blank" rel="noopener noreferrer"><span class="tt">${isNew && !read ? '<span class="nb">NEW</span>' : ""}${esc(n.t)}<span class="meta">${esc(src)} · ${ago(n.ts)}</span></span></a>${rel ? relBtn(rel) : ""}</li>`;
 }
-function winList(arr, w, lim){
+function winList(arr, w, lim, sec){
   arr = arr || [];
   const cur = arr.filter(n => inWin(n, w)).slice(0, lim), old = arr.filter(n => !inWin(n, w)).slice(0, 3);
-  let h = cur.length ? "<ul>" + cur.map(n => newsItem(n, null, false)).join("") + "</ul>" : '<div class="empty">이 기간 기사 없음</div>';
-  if(old.length) h += '<div class="oldcap">그 이전 기사</div><ul class="oldl">' + old.map(n => newsItem(n, null, false)).join("") + "</ul>";
+  const it = n => newsItem(n, null, false, sec ? { title: n.t, sec } : null);
+  let h = cur.length ? "<ul>" + cur.map(it).join("") + "</ul>" : '<div class="empty">이 기간 기사 없음</div>';
+  if(old.length) h += '<div class="oldcap">그 이전 기사</div><ul class="oldl">' + old.map(it).join("") + "</ul>";
   return h;
 }
 function newsList(arr){
@@ -159,9 +160,69 @@ function whenTxt(ts){
   return `${day} ${hm2} · ${ago(ts)}`;
 }
 
+
+// ───── 기사 옆 국내 관련주 (PC와 같음: PC가 정리한 목록 /priv/related 로 맞춰 봄, 없으면 추측 안 함) ─────
+let RELMAP = null, RELROWS = [];
+function relBtn(r){ RELROWS.push(r); return `<button type="button" class="relb" data-r="${RELROWS.length - 1}">관련주</button>`; }
+function relWord(t, w){ return String(w).split("+").every(x => { x = x.trim().toLowerCase(); return !x || t.includes(x); }); }
+const REL_SKIP = ["한국경제TV", "YTN", "SBS", "iMBC", "디지틀조선", "나이스정보통신", "아시아경제", "레이저옵텍"];
+function relNamed(t){
+  const names = RELMAP && RELMAP.names; if(!names) return [];
+  const used = new Set(); (RELMAP.rules || []).forEach(r => (r.stocks || []).forEach(x => used.add(x.name)));
+  const out = []; let i = 0;
+  while(i < t.length){
+    let hit = "";
+    if(i === 0 || !/[\p{L}\p{N}]/u.test(t[i - 1])) for(let n = Math.min(16, t.length - i); n >= 2; n--){
+      const x = t.substr(i, n); if(n === 2 && !used.has(x)) continue;
+      if(names[x] && !REL_SKIP.includes(x)){ const rest = t.slice(i + n); if(!rest || /^(?:[^\p{L}\p{N}]|(?:이|가|은|는|을|를|의|와|과|도|에|로|에서|에도|에는|으로|까지|부터|보다|만)(?![\p{L}\p{N}]))/u.test(rest)){ hit = x; break; } }
+    }
+    if(hit){ out.push(hit); i += hit.length; } else i++;
+  }
+  return [...new Set(out)];
+}
+function secTerms(q){ return (String(q).match(/"[^"]+"|[^\s()"]+/g) || []).map(x => x.replace(/"/g, "")).filter(x => x !== "OR"); }
+function findRel(row){
+  const out = [], have = new Set();
+  const add = (name, why, items, max) => { const l = items.filter(x => x && !have.has(x.code || x.name)).slice(0, max); l.forEach(x => have.add(x.code || x.name)); if(l.length) out.push({ name, why, items: l }); };
+  const t = String(row.title || ""), tl = t.toLowerCase();
+  if(t){
+    for(const r of RELMAP.rules || []){ const w = (r.keys || []).find(k => String(k).length >= 2 && relWord(tl, k)); if(w) add(String(w).replace(/\+/g, "·"), r.memo || "", r.stocks || [], 12); }
+    add("기사에 나온 종목", "제목에 이름이 그대로 있음", relNamed(t).map(n => ({ name: n, code: RELMAP.names[n] })), 6);
+  }
+  let secs = [];
+  if(row.sec) secs = [row.sec];
+  else {
+    const tag = String(row.tag || "");
+    secs = CFG.sectors.filter(x => new RegExp("미국 " + x.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=\\s)").test(tag) && !/장전시황|시나리오/.test(tag)).map(x => x.name);
+    if(!secs.length && !out.length && t) secs = CFG.sectors.filter(x => secTerms(x.q).some(w => w.length >= 3 && tl.includes(w.toLowerCase()))).map(x => x.name);
+  }
+  for(const n of secs.slice(0, 2)){ const x = (RELMAP.sectors || {})[n]; if(x){ const st = Array.isArray(x) ? x : (x.stocks || []); add("미국 섹터: " + n, Array.isArray(x) ? "" : (x.memo || ""), st, 12); } }
+  return out;
+}
+async function openRel(row){
+  let sh = $("#rel");
+  if(!sh){ sh = document.createElement("div"); sh.id = "rel"; document.body.appendChild(sh); sh.addEventListener("click", e => { if(e.target === sh || e.target.id === "relx") sh.remove(); }); }
+  const draw = (body, foot) => { sh.innerHTML = `<div class="relp"><div class="relh"><b>국내 관련주</b><button type="button" id="relx">닫기</button></div><div class="relt">${esc(row.title || row.tag || "")}</div>${body}<div class="relf">${foot || ""}참고용이에요. 사고팔라는 뜻이 아니고, 실제 관계는 확인해 주세요.</div></div>`; };
+  if(!KEY()){ draw('<div class="empty">관련주는 비밀번호가 필요해요. 테마 시세 탭에서 비밀번호를 넣어 주세요.</div>'); return; }
+  if(!RELMAP){ draw('<div class="empty">불러오는 중…</div>'); try{ RELMAP = (await getJson(LIVE_URL + "/priv/related?t=" + Date.now(), 15000, true)) || false; }catch(e){} }
+  if(!RELMAP){ draw('<div class="empty">아직 PC에서 관련주 목록을 보낸 적이 없어요. PC 정욱봇을 켜 주세요.</div>'); return; }
+  const gs = findRel(row);
+  if(!gs.length){ draw('<div class="empty">연결해 둔 국내 관련주가 없어요</div>'); return; }
+  const table = q => gs.map(g => `<div class="relg">${esc(g.name)}${g.why ? ` <span>${esc(g.why)}</span>` : ""}</div><table class="th">${g.items.map(x => {
+    const v = q[x.code]; const c = v ? cls(v.rt) : "none";
+    const nm = /^[0-9A-Z]{6}$/.test(x.code || "") ? `<a href="https://m.stock.naver.com/domestic/stock/${x.code}/total" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name);
+    return `<tr><td>${nm}</td><td class="r">${v ? num(v.px) : "-"}</td><td class="r ${c}">${v && v.rt != null ? (v.rt >= 0 ? "+" : "") + num(v.rt, 2) + "%" : "-"}</td></tr>`; }).join("")}</table>`).join("");
+  draw(table(KRQ), "시세 불러오는 중… ");
+  const codes = [...new Set(gs.flatMap(g => g.items.map(x => x.code)).filter(c => /^[0-9A-Z]{6}$/.test(c || "")))];
+  const rs = await Promise.allSettled([]. concat(Array.from({ length: Math.ceil(codes.length / 20) }, (_, i) => getJson(`${LIVE_URL}/krq?codes=${codes.slice(i * 20, i * 20 + 20).join(",")}&t=${Date.now()}`, 25000, true))));
+  rs.forEach(r => { const d = val(r); if(d && d.quotes) Object.assign(KRQ, d.quotes); });
+  if(document.getElementById("rel") === sh) draw(table(KRQ), "무료 시세 · 약 20분 늦음 · 종목을 누르면 네이버 증권이 열려요<br>");
+}
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest(".relb"); if(b){ e.preventDefault(); e.stopPropagation(); const r = RELROWS[+b.dataset.r]; if(r) openRel(r); } }, true);
+
 // ───── 핵심 이슈 (PC가 계산해서 보낸 결과를 보여 주기만 함) ─────
 function safeU(u){ return /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : ""; }
-function issLi(body, u, read){ return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}</li>`; }
+function issLi(body, u, read, rel){ return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}${rel ? relBtn(rel) : ""}</li>`; }
 // kind: "is" = 전날밤 핵심이슈 (전날 15:20~오늘 08:00), "td" = 당일 이슈 (오늘 08:00~지금)
 function renderIs(kind){
   const td = kind === "td", name = td ? "당일 이슈" : "전날밤 핵심이슈";
@@ -183,9 +244,9 @@ function renderIs(kind){
   const unk = m => !m.reason || String(m.reason).startsWith("원인 불명");
   const mv = m => {
     const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg), g = unk(m);
-    return issLi(`<span class="tt ${g ? "unk" : ""}"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${g ? "" : c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${g ? "" : " why"}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`, u, false);
+    return issLi(`<span class="tt ${g ? "unk" : ""}"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${g ? "" : c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${g ? "" : " why"}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`, u, false, td ? null : { title: g ? "" : String(m.reason || ""), tag: `${m.kind || ""} ${m.name || ""} ` });
   };
-  const hd = x => { const u = safeU(x.u); return issLi(`<span class="tt"><span class="tg">${esc(x.label || "헤드라인")}</span><br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, u, READ.has(x.u)); };
+  const hd = x => { const u = safeU(x.u); return issLi(`<span class="tt"><span class="tg">${esc(x.label || "헤드라인")}</span><br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, u, READ.has(x.u), td ? null : { title: x.t || "", tag: (x.label || "") + " " }); };
   const items = moves.filter(m => !unk(m)).map(mv).concat(heads.map(hd), moves.filter(unk).map(mv));
   h += `<div class="box"><div class="cap">${td ? "당일 이슈 · 오늘 크게 움직인 것과 그 이유" : "전날밤 핵심이슈 · 중요한 순"}${wl ? " (" + esc(wl) + ")" : ""}</div>`;
   h += items.length ? "<ul>" + items.join("") + "</ul>" : `<div class="empty">${td ? "오늘은 크게 움직인 지수·테마·종목이 아직 없어요" : "간밤에는 크게 움직인 것이 없어요"}</div>`;
@@ -193,7 +254,7 @@ function renderIs(kind){
   const all = Array.isArray(S.picks) ? S.picks : [];
   const pickList = (picks, start) => "<ul>" + picks.map((n, i) => {
     const tags = (n.tags || []).filter(t => t !== "[그 이전 기사]").map(t => `<span class="tg">${esc(t)}</span>`).join("") + (n.warn || []).map(t => `<span class="tg w">${esc(t)}</span>`).join("");
-    return issLi(`<span class="tt"><span class="rk">${start + i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + whenTxt(n.ts) : ""}</span></span>`, safeU(n.u), READ.has(n.u));
+    return issLi(`<span class="tt"><span class="rk">${start + i + 1}</span>${tags}<br>${esc(n.t)}<span class="meta">${esc(n.s || "")}${n.ts ? " · " + whenTxt(n.ts) : ""}</span></span>`, safeU(n.u), READ.has(n.u), td ? null : { title: n.t || "", tag: (n.tags || []).join(" · ") + " " });
   }).join("") + "</ul>";
   const cur = all.filter(n => !n.old), old = all.filter(n => n.old);
   h += `<div class="box"><div class="cap">${td ? "오늘 볼 만한 뉴스" : "간밤에 나온 볼 만한 뉴스"} · 이유가 많이 겹친 순 (판단은 정욱님이)</div>${cur.length ? pickList(cur, 0) : '<div class="empty">이 시간대에 올라온 눈에 띄는 기사가 아직 없어요</div>'}</div>`;
@@ -374,7 +435,7 @@ function renderSec(){
   h += "</div>";
   list.forEach((s, i) => {
     h += `<div class="box" id="s${i}"><div class="sec-h"><b class="${cls(sortVal(s, key))}">${i+1}위 ${esc(s.name)}</b>
-      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)}</div>${winList(SECN[s.etf], w, CFG.sector_news_limit || 4)}</div>`;
+      한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> · 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span> (${esc(s.etf)}) · 국내 참고 테마: ${esc(s.theme)} ${relBtn({ title: `미국 ${s.name} 섹터`, sec: s.name })}</div>${winList(SECN[s.etf], w, CFG.sector_news_limit || 4, s.name)}</div>`;
   });
   h += '<div class="note">참고용이며 투자 권유가 아닙니다.</div>';
   $("#main").innerHTML = h;
@@ -459,7 +520,7 @@ let renderLater = false;
 function render(){
   const ae = document.activeElement;
   if(ae && ["find", "kwin", "kin"].includes(ae.id)){ renderLater = true; return; }
-  renderLater = false;
+  renderLater = false; RELROWS = [];
   if(!CFG){ $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
   const y = window.scrollY;
   if(VIEW === "is" || VIEW === "td") renderIs(VIEW);
@@ -561,7 +622,7 @@ async function load(manual, quiet){
       if(!Object.keys(HOL).length){ try{ HOL = await getJson("holidays.json", 10000) || {}; }catch(e){} }
     }
     if(CFG){
-      if(KEY() && (!PKW || manual || !quiet)) await loadPriv();
+      if(KEY() && (!PKW || manual || !quiet)){ await loadPriv(); RELMAP = null; }
       if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3))) VIEW = "is";
       renderTabs(); render();
       if(VIEW === "is" || VIEW === "td"){ if(KEY()) await loadIssues(); }

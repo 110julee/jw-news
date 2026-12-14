@@ -116,6 +116,20 @@
   .isat { font-size:13px; color:#5a3a1e; background:#fff; border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; }
   .isat.old { color:#8E0000; background:#FBE3E3; border-color:#e9b9b9; }
   .tt.unk, .tt.unk b { color:#8A8178; }
+  li { position:relative; }
+  li .relb { position:absolute; right:8px; bottom:8px; }
+  li:has(.relb) > a { padding-right:70px; }
+  .relb { background:#fff; color:#6B4423; border:1px solid #c9b391; border-radius:4px; font-size:11.5px; padding:3px 7px; }
+  .sec-h .relb { margin-left:4px; vertical-align:1px; }
+  #rel { position:fixed; inset:0; background:rgba(40,25,10,.35); z-index:20; display:flex; align-items:flex-end; }
+  .relp { background:#fffaf2; width:100%; max-height:78vh; overflow:auto; border-radius:12px 12px 0 0; padding:12px 12px calc(env(safe-area-inset-bottom) + 14px); }
+  .relh { display:flex; justify-content:space-between; align-items:center; font-size:16px; }
+  .relh button { background:#fff; border:1px solid #c9b391; border-radius:4px; padding:5px 10px; color:#6B4423; }
+  .relt { font-size:13px; color:#6B4423; font-weight:700; margin:6px 0 8px; }
+  .relg { font-size:12.5px; font-weight:700; color:#4a2c17; background:#f3e8d6; padding:6px 8px; margin-top:6px; border-radius:4px; }
+  .relg span { font-weight:400; color:#8a7a66; }
+  .relp table a { color:#2b1d12; text-decoration:underline; text-decoration-color:#c9b391; }
+  .relf { font-size:11.5px; color:#8A8178; margin-top:10px; line-height:1.5; }
   .note { font-size:11.5px; color:var(--muted); margin:6px 2px; }
 </style>
 </head>
@@ -128,6 +142,6 @@
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"></main>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
