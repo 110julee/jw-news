@@ -151,7 +151,7 @@ async function googleNews(query, limit, when, must, info) {
     info.google = "empty";
   } catch (e) { info.google = String(e && e.message || e).slice(0, 80); }
   try {
-    const url = "https://www.bing.com/news/search?" + new URLSearchParams({ q: query, format: "rss", setlang: "ko-KR", cc: "KR", qft: when === "1d" ? 'interval="7"' : 'interval="8"' });
+    const url = "https://www.bing.com/news/search?" + new URLSearchParams({ q: query, format: "rss", setlang: "ko-KR", cc: "KR", qft: (when === "1d" || when.endsWith("h")) ? 'interval="7"' : 'interval="8"' });
     const items = parseItems(await get(url, "text", 1, 8000), cutoff, must, true);
     info.src = "bing";
     return items.slice(0, limit);
@@ -280,7 +280,7 @@ async function calHandle(request, env) {
 }
 
 
-const WORKER_VER = "2026-12-14 자동배포 2";
+const WORKER_VER = "2026-12-16 아침뉴스";
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
@@ -443,8 +443,9 @@ export default {
         if (blocked(ip)) return new Response(JSON.stringify({ error: "wait" }), { status: 429, headers: headers() });
         if (!env.CAL_KEY || !(await keyOk(request, env))) { noteFail(ip); return new Response(JSON.stringify({ error: "key" }), { status: 401, headers: headers() }); }
         const q = (url.searchParams.get("q") || "").slice(0, 400).trim();
-        const when = ["1d", "3d", "7d"].includes(url.searchParams.get("when")) ? url.searchParams.get("when") : "1d";
-        const n = Math.min(60, Math.max(1, parseInt(url.searchParams.get("n") || "30") || 30));
+        const wq = url.searchParams.get("when") || "";
+        const when = /^([1-9]|1[0-9]|2[0-3])h$/.test(wq) || ["1d", "3d", "7d"].includes(wq) ? wq : "1d";   // 아침 뉴스: 4h 같은 시간 단위도 받음
+        const n = Math.min(100, Math.max(1, parseInt(url.searchParams.get("n") || "30") || 30));
         if (!q) return new Response("empty", { status: 400, headers: headers() });
         return reply(await cached(ctx, url.origin + "/pnews/" + when + "/" + n + "/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
       }

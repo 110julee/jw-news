@@ -97,6 +97,16 @@ function groupNews(news){
   }
   return groups;
 }
+// 같은 주제 묶음에서 앞에 세울 기사 (PC와 같음): [단독] → [속보]/[긴급] → 가장 먼저 나온 것. 괄호 없는 "단독 입찰"은 단독 아님
+function newsRank(t){ t = String(t || ""); return /[\[【<(]\s*단독/.test(t) ? 0 : /[\[【<(]\s*(속보|긴급)/.test(t) ? 1 : 2; }
+function pickFirst(groups){
+  for(const g of groups){
+    if(!g.more.length) continue;
+    const all = [g.main].concat(g.more).sort((a, b) => (newsRank(a.t) - newsRank(b.t)) || ((a.ts || 9e9) - (b.ts || 9e9)));
+    g.main = all[0]; g.more = all.slice(1);
+  }
+  return groups;
+}
 function newsItem(n, more, isNew, rel){
   const u = /^https:\/\/[^\s"'<>]+$/.test(n.u || "") ? n.u : "#";
   const read = READ.has(n.u);
@@ -225,11 +235,50 @@ document.addEventListener("click", e => { const b = e.target.closest && e.target
 function safeU(u){ return /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : ""; }
 function issLi(body, u, read, rel){ return `<li class="${read ? "read" : ""}">${u ? `<a href="${esc(u)}" data-u="${esc(u)}" target="_blank" rel="noopener noreferrer">${body}</a>` : `<a>${body}</a>`}${rel ? relBtn(rel) : ""}</li>`; }
 // kind: "is" = 전날밤 핵심이슈 (전날 15:20~오늘 08:00), "td" = 당일 이슈 (오늘 08:00~지금)
+// 이슈 아래 작은 글씨 관련주 줄 (PC와 같음). 참고용, 사고팔라는 뜻 아님
+let SUBSEEN = new Set();
+function subRow(st){
+  const l = (Array.isArray(st) ? st : []).filter(x => x && x.name).slice(0, 4); if(!l.length) return "";
+  const key = l.map(x => x.code || x.name).join(",");
+  if(SUBSEEN.has(key)) return `<li class="sub">└ 관련주는 위와 같아요 (${esc(l[0].name)}${l.length > 1 ? ` 외 ${l.length - 1}` : ""})</li>`;
+  SUBSEEN.add(key);
+  return `<li class="sub">└ ${l.map(x => {
+    const nm = /^[0-9A-Z]{6}$/.test(x.code || "") ? `<a href="https://m.stock.naver.com/domestic/stock/${x.code}/total" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name);
+    const pc = typeof x.prevChg === "number" && isFinite(x.prevChg) ? (x.prevChg > 0 ? "+" : "") + x.prevChg.toFixed(1) + "% " : "";
+    return nm + (x.prev ? ` <span class="pv">(전일 ${esc(pc)}${esc(x.prev)})</span>` : "");
+  }).join(" · ")}</li>`;
+}
+// 맨 위 두 칸: 기사가 갑자기 늘어난 주제, 오전 8시 이후 새 기사
+function mornBlocks(td){
+  const now = Math.floor(Date.now() / 1000), p = kstParts(now), h8 = kstAt(p, 0, 8), h9 = kstAt(p, 0, 9);
+  const hhmm = ts => { const t = new Date((ts + KST) * 1000); return `${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")}`; };
+  let h = "";
+  const M = td ? (ISSUES && ISSUES.today && ISSUES.today.surge ? { local: false, surge: ISSUES.today.surge, late: null } : null) : mornView();
+  const sg = M && M.surge && M.surge.ts && ymdK(M.surge.ts) === ymdK(now) ? M.surge : null;
+  const sItems = sg && Array.isArray(sg.items) ? sg.items.filter(x => x && x.name) : [];
+  if(sg && (sItems.length || !td)){
+    h += `<div class="box surge"><div class="cap">기사가 갑자기 늘어난 주제 · 최근 2시간 (${hhmm(sg.ts)} 기준)${M.local ? " · 폰에서 정리 (바로 앞 2시간과 비교)" : ""}</div>`;
+    h += sItems.length ? "<ul>" + sItems.map(x => issLi(`<span class="tt"><b>${esc(x.name)} 기사 ${esc(x.n)}건 ↑</b> <span class="by">(${esc(x.by || "")})</span>${x.t ? `<br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span>` : ""}</span>`, safeU(x.u), READ.has(x.u), null) + subRow(x.stocks)).join("") + "</ul>"
+      : `<div class="empty">갑자기 늘어난 주제는 없어요</div>`;
+    h += "</div>";
+  }
+  if(!td && now >= h8 && isTradeDay(now)){
+    const L = M && M.late && M.late.from === h8 ? M.late : null;
+    const items = L && Array.isArray(L.items) ? L.items.filter(x => x && x.t) : [];
+    h += `<div class="box late"><div class="cap">오전 8시 이후 새 기사 · 08:00~09:00 ${L ? (L.to >= h9 - 60 ? "(최종)" : `(${hhmm(L.to)}까지)`) : ""}${M && M.local ? " · 폰에서 정리" : ""}</div>`;
+    h += items.length ? "<ul>" + items.map(x => {
+      const tags = (x.tags || []).map(t => `<span class="tg">${esc(String(t).replace(/^\[|\]$/g, ""))}</span>`).join("");
+      return issLi(`<span class="tt">${x.first ? `<b>${esc(x.t)}</b>` : esc(x.t)}${tags ? "<br>" + tags : ""}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, safeU(x.u), READ.has(x.u), null) + subRow(x.stocks);
+    }).join("") + "</ul>" : `<div class="empty">${L ? "8시 이후 눈에 띄는 새 기사가 아직 없어요" : "8시 이후 기사를 모으는 중이에요 (30초쯤)"}</div>`;
+    h += "</div>";
+  }
+  return h;
+}
 function renderIs(kind){
   const td = kind === "td", name = td ? "당일 이슈" : "전날밤 핵심이슈";
   if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox(name + "는 비밀번호가 필요해요"); hookKey(); return; }
   const S0 = td ? (ISSUES && ISSUES.today) : issueView();
-  if(!td && (!S0 || !pcIssueFresh()) && LOCAL_BUSY && (!S0 || !S0.local)){ $("#main").innerHTML = `<div class="box"><div class="empty">PC 정리가 지금 것이 아니라서, 폰에서 바로 정리하는 중이에요… (20초쯤)</div></div>`; return; }
+  if(!td && (!S0 || !pcIssueFresh()) && LOCAL_BUSY && (!S0 || !S0.local)){ $("#main").innerHTML = `<div class="box"><div class="empty">PC 정리가 지금 것이 아니라서, 폰에서 바로 정리하는 중이에요… (30초쯤)</div></div>`; return; }
   if(!td && !S0){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : LOCAL_ERR ? esc(LOCAL_ERR) + " · [새로 받기]를 눌러 주세요" : "정리를 불러오지 못했어요. [새로 받기]를 눌러 주세요."}</div></div>`; return; }
   if(td && !ISSUES){ $("#main").innerHTML = `<div class="box"><div class="empty">${ISSUES === null ? "불러오는 중…" : "아직 PC에서 정리를 보낸 적이 없어요. PC 정욱봇을 켜고 뉴스 화면을 한 번 열어 주세요."}</div></div>`; return; }
   const now = Math.floor(Date.now() / 1000), p = kstParts(now), h8 = kstAt(p, 0, 8);
@@ -240,18 +289,20 @@ function renderIs(kind){
   const at = Date.parse(S.at) / 1000, wl = S.win && S.win.label ? S.win.label : "";
   const oldSum = !td && S.win && S.win.to && S.win.to < h8 - 60;   // 오늘 아침 것이 아닌 예전 정리
   const stale = oldSum || (td ? now - at > 25 * 60 : (now < h8 && now - at > 25 * 60));
-  const note = S.local ? `PC가 꺼져 있어서 폰에서 바로 정리했어요${now < h8 ? " (열 때마다 10분 간격으로 새로)" : " (오전 8시 기준 최종)"}. 키움 종목 줄과 PC 개인 기준 점수는 PC에서만 나와요.${S.partial ? " 일부 기사를 못 받았어요." : ""}`
+  const note = S.local ? `PC가 꺼져 있어서 폰에서 바로 정리했어요${now < h8 ? " (열 때마다 10분 간격으로 새로)" : " (오전 8시 기준 최종)"}. 키움 종목 줄, 관련주 전일 흐름, PC 개인 기준 점수는 PC에서만 나와요.${S.partial ? " 일부 기사를 못 받았어요." : ""}`
     : oldSum ? "예전 정리예요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요."
     : td ? (stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "PC가 10분쯤마다 새로 정리해요.")
     : (now >= h8 ? "오전 8시까지의 최종 정리예요." : stale ? "새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : "오전 8시까지 10분마다 새로 정리돼요.");
+  SUBSEEN = new Set();
   let h = `<div class="isat ${stale && !S.local ? "old" : ""}"><b>정리한 시각 ${whenTxt(at)}${S.local ? " · 폰에서 정리" : " · PC 정리"}</b><br>${note}</div>`;
+  h += mornBlocks(td);
   const moves = Array.isArray(S.moves) ? S.moves : [], heads = Array.isArray(S.heads) ? S.heads : [];
   const unk = m => !m.reason || String(m.reason).startsWith("원인 불명");
   const mv = m => {
     const u = safeU(m.u), c = m.chg == null ? "none" : cls(+m.chg), g = unk(m);
-    return issLi(`<span class="tt ${g ? "unk" : ""}"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${g ? "" : c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${g ? "" : " why"}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`, u, false, td ? null : { title: g ? "" : String(m.reason || ""), tag: `${m.kind || ""} ${m.name || ""} ` });
+    return issLi(`<span class="tt ${g ? "unk" : ""}"><b>${m.kind ? `[${esc(m.kind)}] ` : ""}${esc(m.name)}</b> <span class="${g ? "" : c}">${m.chg == null ? "" : pct(+m.chg)}</span><span class="meta${g ? "" : " why"}">${esc(m.reason || "원인 불명")}${m.ts ? " · " + whenTxt(m.ts) : ""}</span></span>`, u, false, td ? null : { title: g ? "" : String(m.reason || ""), tag: `${m.kind || ""} ${m.name || ""} ` }) + subRow(m.stocks);
   };
-  const hd = x => { const u = safeU(x.u); return issLi(`<span class="tt"><span class="tg">${esc(x.label || "헤드라인")}</span><br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, u, READ.has(x.u), td ? null : { title: x.t || "", tag: (x.label || "") + " " }); };
+  const hd = x => { const u = safeU(x.u); return issLi(`<span class="tt"><span class="tg">${esc(x.label || "헤드라인")}</span><br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span></span>`, u, READ.has(x.u), td ? null : { title: x.t || "", tag: (x.label || "") + " " }) + subRow(x.stocks); };
   const items = moves.filter(m => !unk(m)).map(mv).concat(heads.map(hd), moves.filter(unk).map(mv));
   h += `<div class="box"><div class="cap">${td ? "당일 이슈 · 오늘 크게 움직인 것과 그 이유" : "전날밤 핵심이슈 · 중요한 순"}${wl ? " (" + esc(wl) + ")" : ""}</div>`;
   h += items.length ? "<ul>" + items.join("") + "</ul>" : `<div class="empty">${td ? "오늘은 크게 움직인 지수·테마·종목이 아직 없어요" : "간밤에는 크게 움직인 것이 없어요"}</div>`;
@@ -631,7 +682,7 @@ async function load(manual, quiet){
       if(KEY() && (!PKW || manual || !quiet)){ await loadPriv(); RELMAP = null; }
       if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3)) && !(VIEW === "kw:" + SGB && KEY())) VIEW = "is";
       renderTabs(); render();
-      if(VIEW === "is" || VIEW === "td"){ if(KEY()){ await loadIssues(); if(VIEW === "is") ensureLocalIssues(manual); } }
+      if(VIEW === "is" || VIEW === "td"){ if(KEY()){ await loadIssues(); if(VIEW === "is"){ ensureLocalIssues(manual); ensureLocalMorning(manual); } } }
       else if(VIEW === "mk") await loadMk(f);
       else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
       else if(VIEW === "sec") await loadSec(f);

@@ -116,6 +116,13 @@
   .isat { font-size:13px; color:#5a3a1e; background:#fff; border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; }
   .isat.old { color:#8E0000; background:#FBE3E3; border-color:#e9b9b9; }
   .tt.unk, .tt.unk b { color:#8A8178; }
+  li.sub { font-size:12.5px; color:#6B4423; padding:2px 10px 6px 18px; border-top:none; line-height:1.5; }
+  li.sub { border-bottom:1px solid #f0e6d4; }
+  li.sub a { color:#6B4423; text-decoration:underline; display:inline; padding:0; border:0; }
+  li:has(+ li.sub) > a { border-bottom:0; padding-bottom:4px; }
+  li.sub .pv { color:#8A8178; }
+  .box.surge li > a { background:#F3EADB; }
+  .box.surge .by { font-size:12px; color:#8A8178; font-weight:normal; }
   li { position:relative; }
   li .relb { position:absolute; right:8px; bottom:8px; }
   li:has(.relb) > a { padding-right:70px; }
@@ -142,7 +149,7 @@
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"></main>
-<script src="app.js?v=21"></script>
-<script src="issues.js?v=1"></script>
+<script src="app.js?v=22"></script>
+<script src="issues.js?v=2"></script>
 </body>
 </html>
