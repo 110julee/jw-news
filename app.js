@@ -262,6 +262,11 @@ function mornBlocks(td){
       : `<div class="empty">갑자기 늘어난 주제는 없어요</div>`;
     h += "</div>";
   }
+  // 계속 뜨거운 주제 (PC가 보낸 것만. 며칠치 기록은 PC에만 있음)
+  const hot = !td && ISSUES && ISSUES.hot && ISSUES.hot.ts && now - ISSUES.hot.ts < 86400 && Array.isArray(ISSUES.hot.items) ? ISSUES.hot.items.filter(x => x && x.name).slice(0, 3) : [];
+  if(hot.length){
+    h += `<div class="box surge"><div class="cap">계속 뜨거운 주제 (${hhmm(ISSUES.hot.ts)} 기준)</div><ul>` + hot.map(x => issLi(`<span class="tt"><b>${esc(x.name)}${x.n != null ? ` 기사 ${esc(x.n)}건` : ""}</b> <span class="by">(${esc(x.by || "")})</span>${x.t ? `<br>${esc(x.t)}<span class="meta">${esc(x.s || "")}${x.ts ? " · " + whenTxt(x.ts) : ""}</span>` : ""}</span>`, safeU(x.u), READ.has(x.u), null) + subRow(x.stocks)).join("") + "</ul></div>";
+  }
   if(!td && now >= h8 && isTradeDay(now)){
     const L = M && M.late && M.late.from === h8 ? M.late : null;
     const items = L && Array.isArray(L.items) ? L.items.filter(x => x && x.t) : [];
