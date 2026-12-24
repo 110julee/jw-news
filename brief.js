@@ -26,6 +26,14 @@ function renderBr(){
   const day = `${+String(B.day).slice(4, 6)}/${+String(B.day).slice(6, 8)}`;
   const stale = now - Math.max(at, la) > 25 * 60 * 1000;
   let h = `<div class="isat ${stale ? "old" : ""}"><b>美 섹터 → 국내 연관주 · 미국 ${esc(day)} 종가 기준</b><br>PC 정리 ${esc(whenTxt(Math.floor(at / 1000)))}${la ? ` · 실시간 ${esc(brHm(B.liveAt))}` : ""}${stale ? "<br>새 정리가 늦어지고 있어요. PC와 정욱봇이 켜져 있을 때만 새로 정리돼요." : ""}</div>`;
+  // 0) 밤사이 큰 소식 (야간선물·나스닥 선물이 움직인 이유일 수 있는 발표)
+  const big = (Array.isArray(B.big) ? B.big : []).filter(x => x && x.title).slice(0, 3);
+  if(big.length){
+    h += `<div class="box bb"><div class="bcap">밤사이 큰 소식</div><ul class="bbig">` + big.map(x => {
+      const u = safeU(x.link), chips = (Array.isArray(x.lk) ? x.lk : []).filter(l => l && l.n).map(l => `<span class="bchip sm" style="background:${+l.k < 0 ? BR_DN : BR_UP}">${esc(l.n)}</span>`).join(" ");
+      return `<li>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}${x.source ? ` <span class="gray">(${esc(x.source)})</span>` : ""}${chips ? `<div>${chips}</div>` : ""}</li>`;
+    }).join("") + `</ul><div class="bsm">야간선물·나스닥 선물이 움직인 이유일 수 있는 발표예요. 맞는지는 기사로 확인해 주세요.</div></div>`;
+  }
   // 1) 밤사이 미국 증시 흐름
   const sp = B.sp || {};
   if(sp.n){
@@ -53,7 +61,9 @@ function renderBr(){
       h += `<div class="bth"><span class="bchip" style="background:${col}">${esc(t.n)}  ${brP(t.avg)}</span>`;
       h += `<div class="bus">${(t.us || []).map(u => `${esc(u.nm)} <b class="${brC(u.pct)}">${brP(u.pct)}</b>`).join(" · ")}</div>`;
       const nu = t.news && safeU(t.news.link);
-      h += t.news && t.news.title ? `<div class="bnews">${nu ? `<a href="${esc(nu)}" target="_blank" rel="noopener noreferrer">이유 기사: ${esc(t.news.title)}</a>` : "이유 기사: " + esc(t.news.title)}${t.news.source ? ` (${esc(t.news.source)})` : ""}</div>` : `<div class="bnews gray">이유가 된 기사를 찾지 못했어요 (원인 불명)</div>`;
+      const side2 = (lb, x, cls) => { const xu = x && safeU(x.link); return x && x.title ? `<div class="bnews ${cls}">${lb}: ${xu ? `<a href="${esc(xu)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}</div>` : ""; };
+      if(t.news && t.news.mix) h += `<div class="bnews"><span class="bchip sm" style="background:#E67E22">재료 상충 · 호재와 악재 기사가 함께 있어요</span></div>${side2("호재 쪽", t.news.pro, "up2")}${side2("악재 쪽", t.news.con, "dn2")}`;
+      else h += t.news && t.news.title ? `<div class="bnews">${nu ? `<a href="${esc(nu)}" target="_blank" rel="noopener noreferrer">이유 기사: ${esc(t.news.title)}</a>` : "이유 기사: " + esc(t.news.title)}${t.news.source ? ` (${esc(t.news.source)})` : ""}</div>` : `<div class="bnews gray">이유가 된 기사를 찾지 못했어요 (원인 불명)</div>`;
       const kr = (t.kr || []).filter(k => k && k.n);
       h += `<div class="bkr"><span class="bchip dark">국내 연관주</span><div>${kr.length ? kr.map(k => {
         const nm = /^[0-9A-Z]{6}$/.test(k.c || "") ? `<a href="https://m.stock.naver.com/domestic/stock/${k.c}/total" target="_blank" rel="noopener noreferrer">${esc(k.n)}</a>` : esc(k.n);
