@@ -8,7 +8,7 @@ let SECQ = {}, SECN = {}, BASEDAY = "";          // 섹터 시세·기사
 const KWN = {};                                   // 탭별 기사 {news, at}
 let MK = {}, CH_SYM = "^KS11", CH_IV = "5m", CHART = null;
 let ISSUES = null, THEME = null, KRQ = {}, THEME_SRC = "auto", PRESETS = null, PKW = null, NEEDKEY = false, LAST = 0;
-const FIXED = ["핵심 이슈", "전날밤 핵심이슈", "당일 이슈", "시장종합", "테마 시세", "미국 섹터별"];
+const FIXED = ["핵심 이슈", "전날밤 핵심이슈", "모닝 브리핑", "당일 이슈", "시장종합", "테마 시세", "미국 섹터별"];
 const BIZ = "상업용 부동산·빌딩 매매", SGB = "시가배팅 뉴스";   // 시가배팅 뉴스: PC 고정 탭, 검색어는 비밀번호 저장소(/priv/presets)에만
 const isPriv = k => k === SGB || (CFG && (CFG.private_tabs || []).includes(k));
 
@@ -135,7 +135,7 @@ function hookLinks(){
 }
 
 function renderTabs(){
-  const tabs = [["is", "전날밤 핵심이슈"], ["td", "당일 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...(KEY() ? [["kw:" + SGB, SGB]] : []), ...kwList().map(k => ["kw:" + k, k])];
+  const tabs = [["is", "전날밤 핵심이슈"], ["br", "모닝 브리핑"], ["td", "당일 이슈"], ["mk", "시장종합"], ["th", "테마 시세"], ["sec", "미국 섹터별"], ...(KEY() ? [["kw:" + SGB, SGB]] : []), ...kwList().map(k => ["kw:" + k, k])];
   $("#tabs").innerHTML = tabs.map(([v, n]) => `<button type="button" class="tab ${v === VIEW ? "on" : ""}" data-v="${esc(v)}">${esc(n)}</button>`).join("");
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => { VIEW = b.dataset.v; FIND = ""; renderTabs(); render(); window.scrollTo(0, 0); load(false, true); }));
 }
@@ -585,6 +585,7 @@ function render(){
   if(!CFG){ $("#main").innerHTML = '<div class="empty">자료를 불러오지 못했어요. 새로 받기를 눌러 주세요.</div>'; return; }
   const y = window.scrollY;
   if(VIEW === "is" || VIEW === "td") renderIs(VIEW);
+  else if(VIEW === "br") renderBr();
   else if(VIEW === "mk") renderMk();
   else if(VIEW === "th") renderTh();
   else if(VIEW === "sec") renderSec();
@@ -688,6 +689,7 @@ async function load(manual, quiet){
       if(VIEW.startsWith("kw:") && !kwList().includes(VIEW.slice(3)) && !(VIEW === "kw:" + SGB && KEY())) VIEW = "is";
       renderTabs(); render();
       if(VIEW === "is" || VIEW === "td"){ if(KEY()){ await loadIssues(); if(VIEW === "is"){ ensureLocalIssues(manual); ensureLocalMorning(manual); } } }
+      else if(VIEW === "br"){ if(KEY()) await loadBrief(); }
       else if(VIEW === "mk") await loadMk(f);
       else if(VIEW === "th"){ if(KEY()) await loadTheme(); }
       else if(VIEW === "sec") await loadSec(f);

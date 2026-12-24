@@ -280,7 +280,7 @@ async function calHandle(request, env) {
 }
 
 
-const WORKER_VER = "2026-12-16 아침뉴스";
+const WORKER_VER = "2026-12-24 모닝브리핑";
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
@@ -296,7 +296,7 @@ async function chartData(sym, iv) {
 
 // ───────── 비밀번호로 잠긴 개인 자료 (PC 정욱봇이 올리고 폰이 읽음) ─────────
 // theme: 키움 테마 시세판 / presets: 시가배팅 검색어 / keywords: 뉴스 키워드 목록 / issues: 핵심 이슈 (PC가 계산)
-const PRIV_NAMES = ["theme", "presets", "keywords", "issues", "market", "related"];
+const PRIV_NAMES = ["theme", "presets", "keywords", "issues", "market", "related", "brief"];
 async function privHandle(request, env, name) {
   const h = headers({ "Cache-Control": "no-store" });
   if (!env.CAL || !env.CAL_KEY) return new Response(JSON.stringify({ error: "setup" }), { status: 503, headers: h });
