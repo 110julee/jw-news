@@ -116,7 +116,7 @@ function newsItem(n, more, isNew, rel){
 }
 function winList(arr, w, lim, sec){
   arr = arr || [];
-  const cur = arr.filter(n => inWin(n, w)).slice(0, lim), old = arr.filter(n => !inWin(n, w)).slice(0, 3);
+  const cur = arr.filter(n => inWin(n, w)).slice(0, lim), old = arr.filter(n => !inWin(n, w) && (!w.oldFrom || !n.ts || n.ts >= w.oldFrom)).slice(0, 3);
   const it = n => newsItem(n, null, false, sec ? { title: n.t, sec } : null);
   let h = cur.length ? "<ul>" + cur.map(it).join("") + "</ul>" : '<div class="empty">이 기간 기사 없음</div>';
   if(old.length) h += '<div class="oldcap">그 이전 기사</div><ul class="oldl">' + old.map(it).join("") + "</ul>";
@@ -156,6 +156,14 @@ function newsWin(){
   let k = -1; while(k > -15 && !isTradeDay(kstAt(p, k, 12))) k--;
   const c = kstAt(p, k, 15, 30), q = kstParts(c);
   return { label: `${k === -1 ? "어제" : `${q.m}/${q.d}(${"일월화수목금토"[q.wd]})`} 장 마감(15:30) 이후`, from: c, to: 0 };
+}
+// 미국 섹터별 기사 창 (PC와 같음 12/28): 시작 = min(원래 시작, 한국 기준일 B 15:20). 월요일·휴일 뒤엔 미국 마지막 장 이후 기사를 모음
+function secWin(){
+  const w = newsWin(); if(WIN !== "auto") return w;
+  const now = Math.floor(Date.now() / 1000), p = kstParts(now);
+  let k = -1; while(k > -15 && !isTradeDay(kstAt(p, k, 12))) k--;
+  const b = kstAt(p, k, 15, 20), from = Math.min(w.from, b), q = kstParts(from), t = new Date((from + KST) * 1000);
+  return { label: `미국 마지막 장 이후 뉴스 (${q.m}/${q.d} ${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")} ~ 지금)`, from, to: 0, oldFrom: from - 86400 };
 }
 function inWin(n, w){ return n.ts && n.ts >= w.from && (!w.to || n.ts <= w.to); }
 function winWhen(w){ const days = (Date.now() / 1000 - w.from) / 86400; return days <= 0.95 ? "1d" : days <= 2.9 ? "3d" : "7d"; }
@@ -480,7 +488,7 @@ function renderSec(){
   const list = CFG.sectors.filter(s => !GROUP || s.g === GROUP).sort((a, b) => (sortVal(b, key) ?? -999) - (sortVal(a, key) ?? -999));
   const any = list.map(s => SECQ[s.etf]).find(q => q && q.ok && q.close_time);
   const closeDay = any ? any.close_time.slice(0, 5) : "";
-  const w = newsWin();
+  const w = secWin();
   let h = winChips(w) + `<div class="chips">${[["", "전체 섹터"], ...groups.map(g => [g, g])].map(([v, n]) => `<button type="button" class="chip ${v === GROUP ? "on" : ""}" data-g="${esc(v)}">${esc(n)}</button>`).join("")}</div>
     <div class="bar"><div class="base">기준: ${esc(BASEDAY)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
     <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>${any && any.us_note ? `<div class="note">${esc(any.us_note)}</div>` : ""}`;
@@ -634,7 +642,7 @@ async function loadSec(f){
   if(!ok && GH && Array.isArray(GH.sectors)){ GH.sectors.forEach(s => { if(s.quote && !SECQ[s.etf]) SECQ[s.etf] = s.quote; if(s.news && !SECN[s.etf]) SECN[s.etf] = s.news; }); BASEDAY = BASEDAY || GH.base_day; }
   if(VIEW === "sec") render();
   // 기사는 뒤에서 채움
-  const wh = winWhen(newsWin()) === "1d" ? "3d" : winWhen(newsWin());   // 그 이전 기사도 보이게 조금 넓게
+  const sw = secWin(), wh = winWhen({ from: sw.oldFrom || sw.from }) === "1d" ? "3d" : winWhen({ from: sw.oldFrom || sw.from });   // 그 이전 기사도 보이게 조금 넓게
   Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${wh}${f}${t}`, 20000))).then(ns => {
     ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) SECN[CFG.sectors[i].etf] = n.news; });
     if(VIEW === "sec") render();

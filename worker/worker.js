@@ -475,7 +475,7 @@ export default {
         let when, n;
         const sec = cfg.sectors.find(s => s.q === q);
         // 섹터 기사: 폰이 기간(밤새·전일 마감 이후)을 고를 수 있게 3일·7일도 허용, 최대 12건
-        if (sec) { when = ["3d", "7d"].includes(url.searchParams.get("when")) ? url.searchParams.get("when") : "1d"; n = when === "1d" ? (cfg.sector_news_limit || 6) : 12; }
+        if (sec) { when = ["3d", "7d"].includes(url.searchParams.get("when")) ? url.searchParams.get("when") : "1d"; n = when === "1d" ? (cfg.sector_news_limit || 6) : 20; }
         else if (cfg.keywords.includes(q)) { when = cfg.keyword_when || "7d"; n = cfg.keyword_limit || 20; }
         else return new Response("unknown", { status: 400, headers: headers() });
         return reply(await cached(ctx, url.origin + "/news/" + when + "/" + encodeURIComponent(q), CACHE_SECONDS, fresh, async () => { const info = {}; const news = await googleNews(q, n, when, null, info); return { news, info, built_ts: Math.floor(Date.now() / 1000) }; }));
