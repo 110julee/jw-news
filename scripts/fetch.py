@@ -46,7 +46,12 @@ def get(url, tries=3):
 
 def prev_weekday(d):
     d = d - timedelta(days=1)
-    while d.weekday() >= 5:  # 토, 일 건너뜀 -> 월요일은 금요일
+    try:
+        hol = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "holidays.json"), encoding="utf-8"))
+    except Exception:
+        hol = {}
+    # 주말, 한국 공휴일, 12/31 휴장 건너뜀 (PC와 같음)
+    while d.weekday() >= 5 or d.strftime("%Y-%m-%d") in hol or (d.month == 12 and d.day == 31):
         d -= timedelta(days=1)
     return d
 

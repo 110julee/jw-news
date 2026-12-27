@@ -1,3 +1,4 @@
+import HOLIDAYS from "../holidays.json";   // 한국 휴장일 (repo의 holidays.json, 배포할 때 같이 묶임)
 // 정욱봇 뉴스 실시간 자료 (Cloudflare Workers 무료)
 // 새로 받기를 누르면 야후 시세와 구글 뉴스를 바로 받아 줍니다. 무료 한도(계산 시간)를 넘지 않게 섹터·키워드별로 나눠서 받습니다.
 // 60초 동안은 저장본을 재사용합니다. 받을 수 있는 종목·검색어는 저장소의 config.json 에 있는 것만입니다.
@@ -52,6 +53,17 @@ function prevWeekday(k) {
   const d = new Date(t);
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), wd: d.getUTCDay() };
 }
+// 한국 기준일: 오늘(한국)보다 앞선 날 중 한국 장이 열린 마지막 날 (주말·공휴일·12/31 건너뜀, PC와 같음 12/28)
+function krBaseDay(k) {
+  let t = Date.UTC(k.y, k.m - 1, k.d);
+  for (let i = 0; i < 20; i++) {
+    t -= 86400000; const d = new Date(t), y = d.getUTCFullYear(), m = d.getUTCMonth() + 1, dd = d.getUTCDate(), wd = d.getUTCDay();
+    if (wd === 0 || wd === 6 || (m === 12 && dd === 31) || HOLIDAYS[`${y}-${p2(m)}-${p2(dd)}`]) continue;
+    return { y, m, d: dd, wd };
+  }
+  return prevWeekday(k);
+}
+const dayNum = d => d.y * 10000 + d.m * 100 + d.d;
 function kstTs(day, h, mi) { return Date.UTC(day.y, day.m - 1, day.d, h, mi) / 1000 - KST_OFF; }
 // 뉴욕 현지시각 -> 타임스탬프 (서머타임 자동)
 let NYFMT = null;
@@ -75,8 +87,12 @@ const r2 = v => Math.round(v * 100) / 100;
 
 async function sectorQuote(etf, day) {
   let res;
+  const nowS = Math.floor(Date.now() / 1000), today = kstDate(nowS);
+  // 미국 장 후보: 어제(한국 날짜)부터 거꾸로 평일 (1분봉에 실제 정규장이 있는 가장 최근 날)
+  const cands = []; { let t = Date.UTC(today.y, today.m - 1, today.d); while (cands.length < 6) { t -= 86400000; const d = new Date(t); if (![0, 6].includes(d.getUTCDay())) cands.push({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), wd: d.getUTCDay() }); } }
   try {
-    const p1 = kstTs(day, 15, 20) - 5 * 86400, p2x = Math.floor(Date.now() / 1000) + 60;
+    // 야후 1분봉은 한 번에 8일까지라서 7.9일 안으로
+    const p1 = Math.max(Math.min(kstTs(day, 15, 20), nyTs(cands[cands.length - 1], 9, 30)) - 4 * 86400, nowS - Math.floor(7.9 * 86400)), p2x = nowS + 60;
     const js = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(etf)}?interval=1m&period1=${p1}&period2=${p2x}&includePrePost=true`, "json");
     res = js.chart.result[0];
   } catch (e) { return { ok: false }; }
@@ -84,10 +100,10 @@ async function sectorQuote(etf, day) {
   const bars = ts.map((t, i) => [t, closes[i]]).filter(b => b[1] != null).sort((a, b) => a[0] - b[0]);
   if (!bars.length) return { ok: false };
   const b1 = kstTs(day, 15, 20), b2 = kstTs(day, 20, 0);
-  const o = nyTs(day, 9, 30), c = nyTs(day, 16, 0);
-  const reg = bars.filter(b => b[0] >= o && b[0] < c);
+  let us = cands[0], o = nyTs(us, 9, 30), c = nyTs(us, 16, 0), reg = [];
+  for (const d of cands) { const oo = nyTs(d, 9, 30), cc = nyTs(d, 16, 0), r = bars.filter(b => b[0] >= oo && b[0] < cc); if (r.length) { us = d; o = oo; c = cc; reg = r; break; } }
   const now = Date.now() / 1000;
-  const out = { ok: true };
+  const out = { ok: true, us_day: `${p2(us.m)}/${p2(us.d)}` };
   const off = nyOffset(o);
   const hr = t => { const d = new Date((t + off) * 1000); return d.getUTCHours() + d.getUTCMinutes() / 60; };
   const prevReg = bars.filter(b => b[0] < o && hr(b[0]) >= 9.5 && hr(b[0]) < 16);
@@ -101,7 +117,11 @@ async function sectorQuote(etf, day) {
   } else { out.close = null; }
   out.live = now < c;
   if (out.prev_reg_close && out.close != null) out.reg = r2((out.close / out.prev_reg_close.base - 1) * 100);
+  // 미국 장이 한국 기준일보다 먼저면(예: 추수감사절) 한국·넥스트 대비는 비우고 직전 정규장 대비로
+  const early = dayNum(us) < dayNum(day);
+  if (early) out.us_note = `미국 마지막 장(${out.us_day})이 한국 기준일보다 앞서서 직전 정규장 대비로 보여요`;
   for (const [key, b] of [["p1520", b1], ["p2000", b2]]) {
+    if (early) { out[key] = null; continue; }
     let x = null;
     for (const bar of bars) { if (bar[0] <= b) x = bar; else break; }
     // 나이 제한 없음: 주말·미국 휴장 뒤에도 그 전 마지막 시간외 체결가를 기준으로 (PC와 같음, 12/15 수정)
@@ -162,7 +182,7 @@ async function build() {
   const cfg = await loadConfig();
   const SECTORS = cfg.sectors, KEYWORDS = cfg.keywords;
   const nowTs = Math.floor(Date.now() / 1000);
-  const day = prevWeekday(kstDate(nowTs));
+  const day = krBaseDay(kstDate(nowTs));
   const [quotes, secNews, kwNews] = await Promise.all([
     Promise.all(SECTORS.map(s => sectorQuote(s.etf, day))),
     Promise.all(SECTORS.map(s => googleNews(s.q, cfg.sector_news_limit || 6, "1d"))),
@@ -280,7 +300,7 @@ async function calHandle(request, env) {
 }
 
 
-const WORKER_VER = "2026-12-24 모닝브리핑";
+const WORKER_VER = "2026-12-28 한국기준일";
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
@@ -405,8 +425,8 @@ export default {
         const cfg = await loadConfig();
         const etf = url.searchParams.get("etf") || "";
         if (!cfg.sectors.some(s => s.etf === etf)) return new Response("unknown", { status: 400, headers: headers() });
-        const day = prevWeekday(kstDate(Math.floor(Date.now() / 1000)));
-        return reply(await cached(ctx, url.origin + "/quote/" + etf, CACHE_SECONDS, fresh, async () => {
+        const day = krBaseDay(kstDate(Math.floor(Date.now() / 1000)));
+        return reply(await cached(ctx, url.origin + "/quote/" + etf + "/" + dayNum(day), CACHE_SECONDS, fresh, async () => {
           const q = await sectorQuote(etf, day);
           q.base_day = `${p2(day.m)}/${p2(day.d)}(${"일월화수목금토"[day.wd]})`;
           q.built_ts = Math.floor(Date.now() / 1000);

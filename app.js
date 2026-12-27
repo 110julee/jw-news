@@ -483,7 +483,7 @@ function renderSec(){
   const w = newsWin();
   let h = winChips(w) + `<div class="chips">${[["", "전체 섹터"], ...groups.map(g => [g, g])].map(([v, n]) => `<button type="button" class="chip ${v === GROUP ? "on" : ""}" data-g="${esc(v)}">${esc(n)}</button>`).join("")}</div>
     <div class="bar"><div class="base">기준: ${esc(BASEDAY)} 15:20 · 20:00 → 미국 ${esc(closeDay)} 06:00 종가</div>
-    <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>`;
+    <button type="button" id="sort">${SORT === "kr" ? "한국마감순" : "넥스트마감순"} ⇄</button></div>${any && any.us_note ? `<div class="note">${esc(any.us_note)}</div>` : ""}`;
   h += `<div class="box"><div class="cap">섹터 순위 · ${SORT === "kr" ? "한국마감대비" : "넥스트마감대비"} 많이 오른 순 (누르면 그 섹터 기사로 이동)</div>`;
   list.forEach((s, i) => {
     const v = sortVal(s, key), c = cls(v);
