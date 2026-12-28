@@ -81,9 +81,11 @@ function renderBr(){
   // 5) 실시간: 선물·코인·원자재·환율
   const live = (B.live || []).filter(x => x && x.nm);
   if(live.length){
-    h += `<div class="box bb"><div class="bcap">나스닥100 선물 · 비트코인 · WTI · 금 · 원/달러 · 코스피200 <span class="blive">● 실시간</span></div><div class="bcards">` + live.map(x => {
+    h += `<div class="box bb"><div class="bcap">나스닥100 선물 · 비트코인 · WTI · 금 · 원/달러 · 코스피200 · 美 10년물 금리 <span class="blive">● 실시간</span></div><div class="bcards">` + live.map(x => {
       const c = brNum(x.px) && brNum(x.prev) ? x.px - x.prev : null, p = c != null && x.prev ? c / x.prev * 100 : null, col = c == null || c === 0 ? "#8A8178" : c > 0 ? BR_UP : BR_DN, d = brNum(x.d) ? x.d : 2;
-      return `<div class="bcard"><div class="bnm">${esc(x.nm)}</div><div class="bpx" style="color:${col}">${brPx(x.px, d)}</div><div class="bch" style="color:${col}">${c == null ? "" : `${c > 0 ? "▲" : c < 0 ? "▼" : ""} ${brPx(Math.abs(c), d)} (${brP(p)})`}</div>${brSpark(x.c, x.prev, col)}</div>`;
+      const tnx = x.sym === "^TNX";   // 금리: 5.036% · 변화는 bp
+      const chTxt = c == null ? "" : `${c > 0 ? "▲" : c < 0 ? "▼" : ""} ${tnx ? (Math.abs(c) * 100).toFixed(1) + "bp" : brPx(Math.abs(c), d)} (${brP(p)})`;
+      return `<div class="bcard"><div class="bnm">${esc(x.nm)}</div><div class="bpx" style="color:${col}">${brPx(x.px, d)}${tnx && brNum(x.px) ? "%" : ""}</div><div class="bch" style="color:${col}">${chTxt}</div>${brSpark(x.c, x.prev, col)}</div>`;
     }).join("") + `</div><div class="bsm">야후 무료 시세 (몇 분 늦을 수 있음) · 코스피200 야간선물은 무료 출처가 없어 코스피200 지수로 대신</div></div>`;
   }
   // 6) 24시간 시세: 삼성전자·SK하이닉스 (한국거래소·넥스트)
