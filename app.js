@@ -501,7 +501,8 @@ function renderTh(){
     const sc = Math.max(5, ...devs);
     const ru = c.reason && safeU(c.reason.link);
     h += `<div class="box thr"><div class="thh ${c.side === "dn" ? "dn" : "up"}${c.out ? " out" : ""}"><b>${n + 1}. ${esc(c.name || "테마 밖 급등")}${c.out && !c.name.includes("테마 밖") ? " · 테마 밖 급등" : ""}</b><span class="sc ${cls(c.score)}">${brNumT(c.score) ? c.score.toFixed(2) : "-"}</span><span class="am">${eok(c.amt)}</span></div>`;
-    h += c.reason && c.reason.title ? `<div class="thw">${ru ? `<a href="${esc(ru)}" target="_blank" rel="noopener noreferrer">${esc(c.reason.title)}</a>` : esc(c.reason.title)}${c.reason.source ? ` <span class="gray">(${esc(c.reason.source)})</span>` : ""}</div>` : `<div class="thw gray">이유 기사를 아직 못 찾았어요</div>`;
+    if(c.out) h += `<div class="thw gray">어느 테마에도 안 묶인 급등 종목 (거래대금 상위 100 중)</div>`;
+    else h += c.reason && c.reason.title ? `<div class="thw">${ru ? `<a href="${esc(ru)}" target="_blank" rel="noopener noreferrer">${esc(c.reason.title)}</a>` : esc(c.reason.title)}${c.reason.source ? ` <span class="gray">(${esc(c.reason.source)})</span>` : ""}</div>` : `<div class="thw gray">이유 기사를 아직 못 찾았어요</div>`;
     h += list.map(i => `<div class="thi${i.gray ? " gray" : ""}"><div class="r1"><a href="https://m.stock.naver.com/domestic/stock/${esc(i.code)}/total" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a><b class="${i.gray ? "" : cls(i.rt)}">${i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</b></div><div class="r2"><span class="${i.gray ? "" : cls(i.rt)}">${num(i.px)}</span><span>${eok(i.amt)}</span></div>${rngBar(i, sc)}</div>`).join("");
     if(c.items.length > 4) h += `<button type="button" class="thall" data-k="${esc(c.key)}">${open ? "접기" : `전체 보기 (${c.items.length}종목)`}</button>`;
     h += `</div>`;
