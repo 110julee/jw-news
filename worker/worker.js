@@ -358,7 +358,7 @@ async function krQuote(code) {
       SFX.set(code, sfx);
       const prev = m.chartPreviousClose ?? m.previousClose;
       const px = m.regularMarketPrice, vol = m.regularMarketVolume || 0;
-      return { px, rt: prev ? (px / prev - 1) * 100 : null, amt: Math.round(px * vol / 1e6), at: m.regularMarketTime || null };
+      return { px, rt: prev ? (px / prev - 1) * 100 : null, amt: Math.round(px * vol / 1e6), at: m.regularMarketTime || null, hi: typeof m.regularMarketDayHigh === "number" ? m.regularMarketDayHigh : null, lo: typeof m.regularMarketDayLow === "number" ? m.regularMarketDayLow : null, base: prev || null };
     } catch (e) { }
   }
   return null;

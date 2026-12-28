@@ -453,6 +453,7 @@ function drawChart(){
 // ───── 테마 시세 (PC 키움 → 폰. PC가 꺼져 있으면 무료 시세로 대신) ─────
 function themeStale(){ return !THEME || !THEME.at || Date.now() - Date.parse(THEME.at) > 5 * 60 * 1000; }
 function useDelayed(){ return THEME_SRC === "yahoo" || (THEME_SRC === "auto" && themeStale()); }
+const THOPEN = new Set(), brNumT = v => typeof v === "number" && isFinite(v);
 function renderTh(){
   if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("테마 시세는 비밀번호가 필요해요"); hookKey(); return; }
   if(!THEME || !Array.isArray(THEME.themes)){ $("#main").innerHTML = `<div class="box"><div class="empty">${THEME === null ? "불러오는 중…" : "아직 PC에서 테마 시세를 보낸 적이 없어요. PC 정욱봇을 켜고 테마 시세 화면을 한 번 열어 주세요."}</div></div>`; return; }
@@ -461,24 +462,42 @@ function renderTh(){
   const head = delayed
     ? `<b class="src y">무료 시세 · 약 20분 늦음</b> ${stale ? `키움 시세가 들어오지 않는 중 (마지막 ${hm(at)})` : ""}`
     : `<b class="src k">키움 시세 · ${ago(at)}</b> ${esc(phase)}${stale ? " · 오래된 시세예요" : ""}`;
-  const cards = THEME.themes.map(t => {
+  // 테마 레이더 (PC와 같음): 점수 = 많이 오른 4종목 평균 등락률, 대장 4종목과 하루 가격 폭 막대, 전체 보기
+  const cards = THEME.themes.map((t, ti) => {
     const items = (t.items || []).map(it => {
       const q = delayed ? KRQ[it.code] : it;
-      return { name: it.name, code: it.code, gray: !delayed && it.src === "KRX" && THEME.src === "NXT", px: q ? q.px : null, rt: q ? q.rt : null, amt: q ? q.amt : null };
+      return { name: it.name, code: it.code, gray: !delayed && it.src === "KRX" && THEME.src === "NXT", px: q ? q.px : null, rt: q ? q.rt : null, amt: q ? q.amt : null, hi: q ? q.hi : null, lo: q ? q.lo : null, base: q ? q.base : null };
     }).sort((a, b) => (b.rt ?? -999) - (a.rt ?? -999));
-    const rts = items.map(i => i.rt).filter(v => v != null);
-    const avg = rts.length ? rts.reduce((a, b) => a + b, 0) / rts.length : null;
-    return { name: t.name, items, avg };
-  }).sort((a, b) => (b.avg ?? -999) - (a.avg ?? -999));
+    const top = items.map(i => i.rt).filter(brNumT).slice(0, 4);
+    const score = !delayed && brNumT(t.score) ? t.score : top.length ? top.reduce((a, b) => a + b, 0) / top.length : null;
+    const amt = !delayed && brNumT(t.amt) ? t.amt : items.reduce((a, i) => a + (brNumT(i.amt) ? i.amt : 0), 0);
+    return { key: t.name + (t.out ? "#out" : ""), name: t.name, out: !!t.out, reason: t.reason, items, score, amt, ti };
+  });
+  if(delayed) cards.sort((a, b) => (b.score ?? -999) - (a.score ?? -999)); else cards.sort((a, b) => a.ti - b.ti);
   let h = `<div class="bar"><div class="base">${head}</div><button type="button" id="tsrc">${delayed ? "키움 마지막 시세" : "무료 시세"} ⇄</button></div>`;
-  for(const c of cards){
-    h += `<div class="box"><div class="sec-h"><b>${esc(c.name)}</b> 평균 <span class="${cls(c.avg)}">${pct(c.avg)}</span></div><table class="th"><tr><th>종목</th><th>현재가</th><th>등락률</th><th>거래대금(억)</th></tr>`;
-    for(const i of c.items) h += `<tr class="${i.gray ? "gray" : ""}"><td>${esc(i.name)}</td><td class="r">${num(i.px)}</td><td class="r ${i.gray ? "" : cls(i.rt)}">${i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</td><td class="r">${i.amt == null ? "-" : num(i.amt / 100, 0)}</td></tr>`;
-    h += "</table></div>";
-  }
+  const eok = v => brNumT(v) ? Math.round(v / 100).toLocaleString("ko-KR") + "억" : "-";
+  const rngBar = (i, sc) => {
+    if(![i.px, i.base].every(brNumT) || !i.base) return "";
+    const pos = v => 50 + Math.max(-50, Math.min(50, (v / i.base - 1) * 100 / sc * 50));
+    const lo = brNumT(i.lo) ? pos(i.lo) : pos(Math.min(i.px, i.base)), hi = brNumT(i.hi) ? pos(i.hi) : pos(Math.max(i.px, i.base)), p = pos(i.px);
+    const col = i.px >= i.base ? "#D32F2F" : "#1E5BC6";
+    return `<div class="rng"><i class="rl" style="left:${lo.toFixed(1)}%;width:${Math.max(0.5, hi - lo).toFixed(1)}%;background:${col}"></i><i class="rb" style="left:${Math.min(50, p).toFixed(1)}%;width:${Math.max(0.8, Math.abs(p - 50)).toFixed(1)}%;background:${col}"></i><i class="rc"></i></div>`;
+  };
+  cards.forEach((c, n) => {
+    const open = THOPEN.has(c.key), list = open ? c.items : c.items.slice(0, 4);
+    const devs = c.items.flatMap(i => i.base ? [i.hi, i.lo, i.px].filter(brNumT).map(v => Math.abs(v / i.base - 1) * 100) : []);
+    const sc = Math.max(5, ...devs);
+    const ru = c.reason && safeU(c.reason.link);
+    h += `<div class="box thr"><div class="thh${c.out ? " out" : ""}"><b>${n + 1}. ${esc(c.name || "테마 밖 급등")}${c.out && c.name !== "테마 밖 급등" ? " · 테마 밖 급등" : ""}</b><span class="sc ${cls(c.score)}">${brNumT(c.score) ? c.score.toFixed(2) : "-"}</span><span class="am">${eok(c.amt)}</span></div>`;
+    h += c.reason && c.reason.title ? `<div class="thw">${ru ? `<a href="${esc(ru)}" target="_blank" rel="noopener noreferrer">${esc(c.reason.title)}</a>` : esc(c.reason.title)}${c.reason.source ? ` <span class="gray">(${esc(c.reason.source)})</span>` : ""}</div>` : `<div class="thw gray">이유 기사를 아직 못 찾았어요</div>`;
+    h += list.map(i => `<div class="thi${i.gray ? " gray" : ""}"><div class="r1"><a href="https://m.stock.naver.com/domestic/stock/${esc(i.code)}/total" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a><b class="${i.gray ? "" : cls(i.rt)}">${i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</b></div><div class="r2"><span class="${i.gray ? "" : cls(i.rt)}">${num(i.px)}</span><span>${eok(i.amt)}</span></div>${rngBar(i, sc)}</div>`).join("");
+    if(c.items.length > 4) h += `<button type="button" class="thall" data-k="${esc(c.key)}">${open ? "접기" : `전체 보기 (${c.items.length}종목)`}</button>`;
+    h += `</div>`;
+  });
   h += `<div class="note">${delayed ? "무료 시세의 거래대금은 가격×거래량으로 어림한 값이에요. " : "회색 = 넥스트 거래 안 되는 종목. "}참고용이며 투자 권유가 아닙니다.</div>`;
   $("#main").innerHTML = h;
   $("#tsrc").addEventListener("click", () => { THEME_SRC = delayed ? "kiwoom" : "yahoo"; renderTh(); if(!delayed) loadKrq(false); });
+  document.querySelectorAll(".thall").forEach(b => b.addEventListener("click", () => { const k = b.dataset.k; THOPEN.has(k) ? THOPEN.delete(k) : THOPEN.add(k); renderTh(); }));
 }
 
 // ───── 미국 섹터별 ─────
