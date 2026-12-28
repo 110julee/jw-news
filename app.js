@@ -453,6 +453,7 @@ function drawChart(){
 // ───── 테마 시세 (PC 키움 → 폰. PC가 꺼져 있으면 무료 시세로 대신) ─────
 function themeStale(){ return !THEME || !THEME.at || Date.now() - Date.parse(THEME.at) > 5 * 60 * 1000; }
 function useDelayed(){ return THEME_SRC === "yahoo" || (THEME_SRC === "auto" && themeStale()); }
+let THQ_OPEN = false;
 const THOPEN = new Set(), brNumT = v => typeof v === "number" && isFinite(v);
 function renderTh(){
   if(!KEY() || NEEDKEY){ $("#main").innerHTML = keyBox("테마 시세는 비밀번호가 필요해요"); hookKey(); return; }
@@ -466,7 +467,7 @@ function renderTh(){
   const cards = THEME.themes.map((t, ti) => {
     const items = (t.items || []).map(it => {
       const q = delayed ? KRQ[it.code] : it;
-      return { name: it.name, code: it.code, gray: !delayed && it.src === "KRX" && THEME.src === "NXT", px: q ? q.px : null, rt: q ? q.rt : null, amt: q ? q.amt : null, hi: q ? q.hi : null, lo: q ? q.lo : null, base: q ? q.base : null };
+      return { name: it.name, code: it.code, gray: !delayed && ((it.src === "KRX" && THEME.src === "NXT") || it.rt == null), noNx: !delayed && it.rt == null, px: q ? q.px : null, rt: q ? q.rt : null, amt: q ? q.amt : null, hi: q ? q.hi : null, lo: q ? q.lo : null, base: q ? q.base : null };
     });
     // 내리는 쪽은 많이 내린 순, 점수 = 많이 내린 4종목 평균 (PC와 같음)
     let side = t.side === "dn" ? "dn" : t.side === "up" ? "up" : null;
@@ -474,15 +475,17 @@ function renderTh(){
     const avg4 = () => { const v = items.map(i => i.rt).filter(brNumT).slice(0, 4); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     let score;
     if(!delayed && brNumT(t.score)){ side = side || (t.score < 0 ? "dn" : "up"); side === "dn" ? dnSort() : upSort(); score = t.score; }
-    else { upSort(); const su = avg4(); dnSort(); const sd = avg4();
+    let quiet = !delayed && !!t.quiet;
+    if(delayed || !brNumT(t.score)){ upSort(); const su = avg4(); dnSort(); const sd = avg4();
+      if(delayed && !t.out && !t.big) quiet = (su ?? 0) < 1.5 && (sd ?? 0) > -1.5;
       if(side == null) side = t.out ? "up" : (su ?? 0) >= Math.abs(Math.min(0, sd ?? 0)) ? "up" : "dn";
       if(side === "up"){ upSort(); score = su; } else score = sd; }
     const amt = !delayed && brNumT(t.amt) ? t.amt : items.reduce((a, i) => a + (brNumT(i.amt) ? i.amt : 0), 0);
-    return { key: t.name + (t.out ? "#out" : ""), name: String(t.name || "").replace(/_/g, "·"), out: !!t.out, big: !!t.big, side, reason: t.reason, items, score, amt, ti };
+    return { key: t.name + (t.out ? "#out" : ""), name: String(t.name || "").replace(/_/g, "·"), out: !!t.out, big: !!t.big, side, quiet, reason: t.reason, items, score, amt, ti };
   });
   // 오르는 쪽(점수 높은 순) → 내리는 쪽(대형주 먼저, 그다음 점수 낮은 순). 키움 시세면 PC 순서 그대로
-  if(delayed) cards.sort((a, b) => a.side !== b.side ? (a.side === "up" ? -1 : 1) : a.side === "up" ? (b.score ?? -999) - (a.score ?? -999) : (b.big - a.big) || ((a.score ?? 999) - (b.score ?? 999)));
-  else cards.sort((a, b) => a.ti - b.ti);
+  if(delayed) cards.sort((a, b) => a.quiet !== b.quiet ? a.quiet - b.quiet : a.side !== b.side ? (a.side === "up" ? -1 : 1) : a.side === "up" ? (b.score ?? -999) - (a.score ?? -999) : (b.big - a.big) || ((a.score ?? 999) - (b.score ?? 999)));
+  else cards.sort((a, b) => (a.quiet - b.quiet) || (a.ti - b.ti));
   let h = `<div class="bar"><div class="base">${head}</div><button type="button" id="tsrc">${delayed ? "키움 마지막 시세" : "무료 시세"} ⇄</button></div>`;
   const eok = v => brNumT(v) ? Math.round(v / 100).toLocaleString("ko-KR") + "억" : "-";
   const rngBar = (i, sc) => {
@@ -493,23 +496,27 @@ function renderTh(){
     return `<div class="rng"><i class="rl" style="left:${lo.toFixed(1)}%;width:${Math.max(0.5, hi - lo).toFixed(1)}%;background:${col}"></i><i class="rb" style="left:${Math.min(50, p).toFixed(1)}%;width:${Math.max(0.8, Math.abs(p - 50)).toFixed(1)}%;background:${col}"></i><i class="rc"></i></div>`;
   };
   let lastSide = "", n = -1;
-  cards.forEach(c => {
-    if(c.side !== lastSide){ lastSide = c.side; n = -1; h += `<div class="thsec ${c.side}">${c.side === "dn" ? "▼ 지금 내리는 쪽 (대형주 먼저)" : "▲ 지금 오르는 테마"}</div>`; }
+  const quiet = cards.filter(c => c.quiet);
+  cards.filter(c => !c.quiet || THQ_OPEN).forEach(c => {
+    if(c.quiet && lastSide !== "q"){ lastSide = "q"; n = -1; h += `<button type="button" class="thsec q" id="thq">· 조용한 테마 ${quiet.length}개 (누르면 접어요)</button>`; }
+    else if(!c.quiet && c.side !== lastSide){ lastSide = c.side; n = -1; h += `<div class="thsec ${c.side}">${c.side === "dn" ? "▼ 지금 내리는 쪽 (대형주 먼저)" : "▲ 지금 오르는 테마"}</div>`; }
     n++;
     const open = THOPEN.has(c.key), list = open ? c.items : c.items.slice(0, 4);
     const devs = c.items.flatMap(i => i.base ? [i.hi, i.lo, i.px].filter(brNumT).map(v => Math.abs(v / i.base - 1) * 100) : []);
     const sc = Math.max(5, ...devs);
     const ru = c.reason && safeU(c.reason.link);
-    h += `<div class="box thr"><div class="thh ${c.side === "dn" ? "dn" : "up"}${c.out ? " out" : ""}"><b>${n + 1}. ${esc(c.name || "테마 밖 급등")}${c.out && !c.name.includes("테마 밖") ? " · 테마 밖 급등" : ""}</b><span class="sc ${cls(c.score)}">${brNumT(c.score) ? c.score.toFixed(2) : "-"}</span><span class="am">${eok(c.amt)}</span></div>`;
+    h += `<div class="box thr"><div class="thh ${c.side === "dn" ? "dn" : "up"}${c.out ? " out" : ""}"><b>${n + 1}. ${esc(c.name || "테마 밖 급등")}</b><span class="sc ${cls(c.score)}">${brNumT(c.score) ? c.score.toFixed(2) : "-"}</span><span class="am">${eok(c.amt)}</span></div>`;
     if(c.out) h += `<div class="thw gray">어느 테마에도 안 묶인 급등 종목 (거래대금 상위 100 중)</div>`;
     else h += c.reason && c.reason.title ? `<div class="thw">${ru ? `<a href="${esc(ru)}" target="_blank" rel="noopener noreferrer">${esc(c.reason.title)}</a>` : esc(c.reason.title)}${c.reason.source ? ` <span class="gray">(${esc(c.reason.source)})</span>` : ""}</div>` : `<div class="thw gray">이유 기사를 아직 못 찾았어요</div>`;
-    h += list.map(i => `<div class="thi${i.gray ? " gray" : ""}"><div class="r1"><a href="https://m.stock.naver.com/domestic/stock/${esc(i.code)}/total" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a><b class="${i.gray ? "" : cls(i.rt)}">${i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</b></div><div class="r2"><span class="${i.gray ? "" : cls(i.rt)}">${num(i.px)}</span><span>${eok(i.amt)}</span></div>${rngBar(i, sc)}</div>`).join("");
+    h += list.map(i => `<div class="thi${i.gray ? " gray" : ""}"><div class="r1"><a href="https://m.stock.naver.com/domestic/stock/${esc(i.code)}/total" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a><b class="${i.gray ? "" : cls(i.rt)}">${i.noNx ? "넥스트 거래 없음" : i.rt == null ? "-" : (i.rt >= 0 ? "+" : "") + num(i.rt, 2) + "%"}</b></div><div class="r2"><span class="${i.gray ? "" : cls(i.rt)}">${num(i.px)}</span><span>${eok(i.amt)}</span></div>${i.noNx ? "" : rngBar(i, sc)}</div>`).join("");
     if(c.items.length > 4) h += `<button type="button" class="thall" data-k="${esc(c.key)}">${open ? "접기" : `전체 보기 (${c.items.length}종목)`}</button>`;
     h += `</div>`;
   });
   h += `<div class="note">${delayed ? "무료 시세의 거래대금은 가격×거래량으로 어림한 값이에요. " : "회색 = 넥스트 거래 안 되는 종목. "}참고용이며 투자 권유가 아닙니다.</div>`;
   $("#main").innerHTML = h;
   $("#tsrc").addEventListener("click", () => { THEME_SRC = delayed ? "kiwoom" : "yahoo"; renderTh(); if(!delayed) loadKrq(false); });
+  if(quiet.length && !THQ_OPEN) $("#main").querySelector(".note").insertAdjacentHTML("beforebegin", `<button type="button" class="thsec q" id="thq">· 조용한 테마 ${quiet.length}개 접어 둠 (누르면 펼쳐요): ${quiet.map(c => `${esc(c.name)} ${brNumT(c.score) ? (c.score >= 0 ? "+" : "") + c.score.toFixed(2) : "-"}`).join(" · ")}</button>`);
+  const tq = $("#thq"); if(tq) tq.addEventListener("click", () => { THQ_OPEN = !THQ_OPEN; renderTh(); });
   document.querySelectorAll(".thall").forEach(b => b.addEventListener("click", () => { const k = b.dataset.k; THOPEN.has(k) ? THOPEN.delete(k) : THOPEN.add(k); renderTh(); }));
 }
 
