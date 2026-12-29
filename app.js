@@ -534,10 +534,10 @@ function renderSec(){
   h += `<div class="box"><div class="cap">섹터 순위 · ${SORT === "kr" ? "한국마감대비" : "넥스트마감대비"} 많이 오른 순 (누르면 그 섹터 기사로 이동)</div>`;
   list.forEach((s, i) => {
     const v = sortVal(s, key), c = cls(v);
-    const regTxt = (kr(s) == null || nx(s) == null) && reg(s) != null ? ` · 직전 정규장 대비 <span class="${i === 0 ? "" : cls(reg(s))}">${pct(reg(s))}</span>` : "";
+    const regTxt = (kr(s) == null || nx(s) == null) && reg(s) != null ? ` · 직전 정규장 대비 <span class="${cls(reg(s))}">${pct(reg(s))}</span>` : "";
     h += `<button type="button" class="rank ${c} ${i === 0 ? "top" : ""}" data-i="${i}">
       <div class="l1"><span>${i+1}위 [${esc(s.g)}] ${esc(s.name)} <span class="etf">${esc(s.etf)}</span></span></div>
-      <div class="l2">한국마감대비 <span class="${i === 0 ? "" : cls(kr(s))}">${pct(kr(s))}</span> / 넥스트마감대비 <span class="${i === 0 ? "" : cls(nx(s))}">${pct(nx(s))}</span>${regTxt} · 국내 참고: ${esc(s.theme)}</div>
+      <div class="l2">한국마감대비 <span class="${cls(kr(s))}">${pct(kr(s))}</span> / 넥스트마감대비 <span class="${cls(nx(s))}">${pct(nx(s))}</span>${regTxt} · 국내 참고: ${esc(s.theme)}</div>
     </button>`;
   });
   h += "</div>";
