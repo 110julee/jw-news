@@ -670,8 +670,11 @@ async function loadKw(k, f){
     if(g && !KWN[k]) KWN[k] = { news: g.news, at: Date.now() };
     return;
   }
+  // 구글이 막혀 빙으로 대신 받은 결과가 적으면, 앞서 받은 정상 목록을 지우지 않고 합침 (PC와 같음)
+  const bing = rs.some(r => r.status === "fulfilled" && r.value && r.value.info && r.value.info.src === "bing");
+  if(bing && KWN[k] && Array.isArray(KWN[k].news)) for(const n of KWN[k].news) if(!seen.has(n.u)){ seen.add(n.u); news.push(n); }
   news.sort((x, y) => (y.ts || 0) - (x.ts || 0));
-  KWN[k] = { news: news.slice(0, 60), at: Date.now() };
+  KWN[k] = { news: news.slice(0, 60), at: Date.now(), bing };
 }
 async function loadSec(f){
   const t = "&t=" + Date.now();
@@ -683,7 +686,9 @@ async function loadSec(f){
   // 기사는 뒤에서 채움
   const sw = secWin(), wh = winWhen({ from: sw.oldFrom || sw.from }) === "1d" ? "3d" : winWhen({ from: sw.oldFrom || sw.from });   // 그 이전 기사도 보이게 조금 넓게
   Promise.allSettled(CFG.sectors.map(s => getJson(`${LIVE_URL}/news?q=${enc(s.q)}&when=${wh}${f}${t}`, 20000))).then(ns => {
-    ns.forEach((r, i) => { const n = val(r); if(n && Array.isArray(n.news) && n.news.length) SECN[CFG.sectors[i].etf] = n.news; });
+    ns.forEach((r, i) => { const n = val(r), e = CFG.sectors[i].etf; if(!(n && Array.isArray(n.news) && n.news.length)) return;
+      if(n.info && n.info.src === "bing" && Array.isArray(SECN[e])){ const seen = new Set(n.news.map(x => x.u)); SECN[e] = n.news.concat(SECN[e].filter(x => !seen.has(x.u))).sort((x, y) => (y.ts || 0) - (x.ts || 0)); }
+      else SECN[e] = n.news; });
     if(VIEW === "sec") render();
   });
 }

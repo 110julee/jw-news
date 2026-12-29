@@ -170,10 +170,21 @@ async function googleNews(query, limit, when, must, info) {
     if (items.length) { info.src = "google"; return items.slice(0, limit); }
     info.google = "empty";
   } catch (e) { info.google = String(e && e.message || e).slice(0, 80); }
+  // 구글이 막히면 빙으로 대신 (PC와 같음). 빙은 긴 OR 검색식에 기사를 적게 주므로, 적으면 낱말 8개까지 OR로 다시 찾아 합침
+  const bing = async q => parseItems(await get("https://www.bing.com/news/search?" + new URLSearchParams({ q, format: "rss", setlang: "ko-KR", cc: "KR", qft: (when === "1d" || when.endsWith("h")) ? 'interval="7"' : 'interval="8"' }), "text", 1, 8000), cutoff, must, true);
   try {
-    const url = "https://www.bing.com/news/search?" + new URLSearchParams({ q: query, format: "rss", setlang: "ko-KR", cc: "KR", qft: (when === "1d" || when.endsWith("h")) ? 'interval="7"' : 'interval="8"' });
-    const items = parseItems(await get(url, "text", 1, 8000), cutoff, must, true);
+    let items = await bing(query);
     info.src = "bing";
+    if (items.length < 5 && / OR /.test(query)) {
+      const words = [...new Set((query.match(/"[^"]+"|[^\s()"]+/g) || []).filter(w => w !== "OR"))].slice(0, 8);
+      if (words.length > 1) {
+        try {
+          const more = await bing(words.join(" OR ")), seen = new Set(items.map(x => x.link));
+          items = items.concat(more.filter(x => !seen.has(x.link))).sort((x, y) => (y.ts || 0) - (x.ts || 0));
+          info.bing_words = words.length;
+        } catch (e) {}
+      }
+    }
     return items.slice(0, limit);
   } catch (e) { info.bing = String(e && e.message || e).slice(0, 80); return []; }
 }
@@ -300,7 +311,7 @@ async function calHandle(request, env) {
 }
 
 
-const WORKER_VER = "2026-12-28 한국기준일";
+const WORKER_VER = "2026-12-30 빙 대체 보강";
 
 // ───────── 시장종합 차트 (야후 무료, PC와 같은 종목·기간) ─────────
 const CHART_SYMS = ["^KS11", "^KQ11", "^KS200", "^DJI", "^IXIC", "^GSPC", "NQ=F", "KRW=X", "EWY"];
@@ -395,8 +406,11 @@ async function cached(ctx, keyUrl, ttl, fresh, make) {
   const key = new Request(keyUrl);
   const hit = await cache.match(key);
   if (hit && !(fresh && Date.now() - +(hit.headers.get("X-Built") || 0) > 10000)) return [await hit.text(), "hit"];
-  const body = JSON.stringify(await make());
-  ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${ttl}`, "X-Built": String(Date.now()) } })));
+  const val = await make();
+  const body = JSON.stringify(val);
+  // 빙으로 대신 받은 결과는 잠깐만 저장 (구글이 풀리면 바로 제대로 된 목록으로)
+  const t = val && val.info && val.info.src === "bing" ? Math.min(ttl, 20) : ttl;
+  ctx.waitUntil(cache.put(key, new Response(body, { headers: { "Cache-Control": `max-age=${t}`, "X-Built": String(Date.now()) } })));
   return [body, "miss"];
 }
 
